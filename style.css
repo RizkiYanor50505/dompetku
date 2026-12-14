@@ -47,10 +47,21 @@
 body {
   margin: 0;
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(at 10% 0%, rgba(37, 99, 235, 0.08) 0px, transparent 45%),
+    radial-gradient(at 90% 10%, rgba(124, 58, 237, 0.06) 0px, transparent 40%);
+  background-attachment: fixed;
   color: var(--text);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+[data-theme="dark"] body {
+  background-image:
+    radial-gradient(at 10% 0%, rgba(59, 130, 246, 0.14) 0px, transparent 45%),
+    radial-gradient(at 90% 10%, rgba(139, 92, 246, 0.1) 0px, transparent 40%);
 }
 
 .sr-only {
@@ -144,10 +155,36 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.1rem 1.2rem;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.5);
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+  animation: riseIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.summary-card:nth-child(2) { animation-delay: 0.05s; }
+.summary-card:nth-child(3) { animation-delay: 0.1s; }
+.summary-card:nth-child(4) { animation-delay: 0.15s; }
+
+[data-theme="dark"] .summary-card,
+[data-theme="dark"] .panel {
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.summary-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.09);
+}
+
+.card-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
 }
 
 .card-head {
@@ -161,13 +198,6 @@ body {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.card-value {
-  font-size: 1.5rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  word-break: break-word;
 }
 
 .card-meta {
@@ -224,7 +254,18 @@ body {
   width: 0%;
   background: var(--primary);
   border-radius: 999px;
-  transition: width 0.3s ease, background-color 0.3s ease;
+  position: relative;
+  overflow: hidden;
+  transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease;
+}
+
+.progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: translateX(-100%);
+  animation: progressShine 2.6s ease-in-out infinite;
 }
 
 .progress-fill.warn {
@@ -259,7 +300,8 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.2rem;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  animation: riseIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .panel-header {
@@ -688,11 +730,19 @@ select:focus {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface-soft);
-  transition: border-color 0.15s ease;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.2s ease;
+  animation: txEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .tx-item:hover {
   border-color: var(--primary);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+}
+
+.tx-item.removing {
+  opacity: 0;
+  transform: translateX(18px) scale(0.98);
 }
 
 .tx-left {
@@ -755,28 +805,113 @@ select:focus {
 .wallets-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
+  gap: 0.85rem;
 }
 
 .wallet-card {
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0.8rem 0.95rem;
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  padding: 1rem 1.1rem;
+  color: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  justify-content: space-between;
+  min-height: 108px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
+}
+
+.wallet-card::before {
+  content: "";
+  position: absolute;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.18), transparent 70%);
+  top: -55px;
+  right: -40px;
+  pointer-events: none;
+}
+
+.wallet-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.22) 50%, transparent 70%);
+  transform: translateX(-120%);
+  transition: transform 0.65s ease;
+  pointer-events: none;
+}
+
+.wallet-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 32px rgba(15, 23, 42, 0.22);
+}
+
+.wallet-card:hover::after {
+  transform: translateX(120%);
+}
+
+.wallet-cash {
+  background: linear-gradient(135deg, #065f46 0%, #047857 52%, #10b981 100%);
+}
+
+.wallet-ewallet {
+  background: linear-gradient(135deg, #3730a3 0%, #4f46e5 52%, #7c3aed 100%);
+}
+
+.wallet-bank {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #334155 100%);
+}
+
+.wallet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 
 .wallet-name {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  color: var(--text-muted);
+  color: rgba(255, 255, 255, 0.92);
+  letter-spacing: 0.01em;
+}
+
+.wallet-sub {
+  font-size: 0.68rem;
+  color: rgba(255, 255, 255, 0.72);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.wallet-chip {
+  width: 28px;
+  height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #fde68a, #f59e0b);
+  opacity: 0.9;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.wallet-badge-icon {
+  font-size: 0.95rem;
+  opacity: 0.85;
 }
 
 .wallet-balance {
-  font-size: 1.1rem;
+  font-size: 1.22rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.65rem;
+  color: #ffffff;
+}
+
+.wallet-balance.negative {
+  color: #fecdd3;
 }
 
 /* Debts & Receivables */
@@ -864,6 +999,7 @@ select:focus {
 .tx-amount {
   font-weight: 700;
   font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
@@ -924,7 +1060,11 @@ select:focus {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.2rem;
-  box-shadow: var(--shadow);
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.24);
+}
+
+.modal[open] .modal-card {
+  animation: modalIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .modal-head {
@@ -957,8 +1097,9 @@ select:focus {
   border-radius: 12px;
   font-size: 0.85rem;
   font-weight: 500;
-  box-shadow: var(--shadow);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
   z-index: 50;
+  animation: toastPop 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Cloud Sync Bar */
@@ -999,6 +1140,8 @@ select:focus {
 
 .cloud-dot.online {
   background: var(--income);
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  animation: pulseLive 2s infinite;
 }
 
 .cloud-actions {
@@ -1085,5 +1228,127 @@ select:focus {
 
   .tx-right {
     justify-content: space-between;
+  }
+}
+
+/* Charts & Motion Keyframes */
+.chart-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: barGrow 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: opacity 0.15s ease, filter 0.15s ease;
+}
+
+.chart-bar:hover {
+  filter: brightness(1.12);
+}
+
+.donut-svg-wrap svg {
+  animation: donutPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.donut-seg {
+  transition: stroke-width 0.2s ease, opacity 0.2s ease;
+  cursor: pointer;
+}
+
+.donut-seg:hover {
+  stroke-width: 24;
+}
+
+@keyframes riseIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes barGrow {
+  from {
+    transform: scaleY(0);
+    opacity: 0.3;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes donutPop {
+  from {
+    opacity: 0;
+    transform: scale(0.86) rotate(-18deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes txEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes toastPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes progressShine {
+  0%, 40% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes pulseLive {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

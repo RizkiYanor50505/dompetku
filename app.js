@@ -7,6 +7,22 @@
 
   const WALLETS = ["Tunai", "QRIS / E-Wallet", "Transfer Bank"];
 
+  const WALLET_META = {
+    Tunai: { cls: "wallet-cash", sub: "Dompet Fisik", icon: "💵", chip: false },
+    "QRIS / E-Wallet": {
+      cls: "wallet-ewallet",
+      sub: "Dompet Digital",
+      icon: "📲",
+      chip: false,
+    },
+    "Transfer Bank": {
+      cls: "wallet-bank",
+      sub: "Rekening Utama",
+      icon: "🏦",
+      chip: true,
+    },
+  };
+
   const CATEGORIES = {
     income: [
       "Gaji / Honor",
@@ -165,6 +181,43 @@
     const sign = amount < 0 ? "-" : "";
     const abs = Math.abs(Math.round(amount));
     return `${sign}Rp ${abs.toLocaleString("id-ID")}`;
+  }
+
+  function animateCurrency(node, targetValue) {
+    if (!node) return;
+    const target = Math.round(Number(targetValue) || 0);
+    const start =
+      typeof node._animValue === "number" ? node._animValue : 0;
+
+    if (
+      typeof requestAnimationFrame !== "function" ||
+      typeof performance === "undefined" ||
+      start === target
+    ) {
+      node._animValue = target;
+      node.textContent = formatRupiah(target);
+      return;
+    }
+
+    if (node._animFrame) cancelAnimationFrame(node._animFrame);
+    const duration = 420;
+    const t0 = performance.now();
+
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const curr = Math.round(start + (target - start) * eased);
+      node._animValue = curr;
+      node.textContent = formatRupiah(curr);
+      if (p < 1) {
+        node._animFrame = requestAnimationFrame(step);
+      } else {
+        node._animValue = target;
+        node._animFrame = null;
+        node.textContent = formatRupiah(target);
+      }
+    };
+    node._animFrame = requestAnimationFrame(step);
   }
 
   function formatCompactRp(amount) {
@@ -375,15 +428,15 @@
 
     const balance = income - expense;
     el.balanceScopeBadge.textContent = scopeLabel;
-    el.totalBalance.textContent = formatRupiah(balance);
+    animateCurrency(el.totalBalance, balance);
     el.totalBalance.className = `card-value ${
       balance < 0 ? "text-expense" : balance > 0 ? "text-income" : ""
     }`;
 
-    el.totalIncome.textContent = formatRupiah(income);
+    animateCurrency(el.totalIncome, income);
     el.incomeCount.textContent = `${incCount} transaksi`;
 
-    el.totalExpense.textContent = formatRupiah(expense);
+    animateCurrency(el.totalExpense, expense);
 
     let compareText = "";
     if (selectedMonth) {
@@ -409,7 +462,7 @@
     const remaining = state.monthlyBudget - monthExpense;
     const pct = Math.min(100, Math.round((monthExpense / state.monthlyBudget) * 100));
 
-    el.budgetRemaining.textContent = formatRupiah(remaining);
+    animateCurrency(el.budgetRemaining, remaining);
     el.budgetRemaining.className = `card-value ${remaining < 0 ? "text-expense" : ""}`;
     el.budgetProgress.style.width = `${pct}%`;
     el.budgetProgress.classList.remove("warn", "danger");
@@ -463,11 +516,27 @@
 
     el.walletsGrid.innerHTML = WALLETS.map((w) => {
       const val = balances.get(w) || 0;
-      const cls = val < 0 ? "text-expense" : val > 0 ? "text-income" : "";
+      const meta = WALLET_META[w] || {
+        cls: "wallet-bank",
+        sub: "Dompet",
+        icon: "💳",
+        chip: false,
+      };
+      const cls = val < 0 ? "negative" : "";
       return `
-        <div class="wallet-card">
-          <span class="wallet-name">${escapeHtml(w)}</span>
-          <span class="wallet-balance ${cls}">${formatRupiah(val)}</span>
+        <div class="wallet-card ${meta.cls}">
+          <div class="wallet-top">
+            <div>
+              <div class="wallet-name">${escapeHtml(w)}</div>
+              <div class="wallet-sub">${escapeHtml(meta.sub)}</div>
+            </div>
+            ${
+              meta.chip
+                ? '<div class="wallet-chip" aria-hidden="true"></div>'
+                : `<span class="wallet-badge-icon" aria-hidden="true">${meta.icon}</span>`
+            }
+          </div>
+          <div class="wallet-balance ${cls}">${formatRupiah(val)}</div>
         </div>
       `;
     }).join("");
@@ -578,15 +647,16 @@
         const expH = Math.round((d.expense / maxVal) * chartH);
         const baseY = height - padBottom;
 
+        const delayMs = idx * 45;
         return `
           <g>
-            <rect x="${cx - barW - 2}" y="${baseY - incH}" width="${barW}" height="${Math.max(
+            <rect class="chart-bar" style="animation-delay:${delayMs}ms" x="${cx - barW - 2}" y="${baseY - incH}" width="${barW}" height="${Math.max(
           incH,
           d.income > 0 ? 3 : 0
         )}" rx="4" fill="var(--income)">
               <title>${d.label} Masuk: ${formatRupiah(d.income)}</title>
             </rect>
-            <rect x="${cx + 2}" y="${baseY - expH}" width="${barW}" height="${Math.max(
+            <rect class="chart-bar" style="animation-delay:${delayMs + 35}ms" x="${cx + 2}" y="${baseY - expH}" width="${barW}" height="${Math.max(
           expH,
           d.expense > 0 ? 3 : 0
         )}" rx="4" fill="var(--expense)">
@@ -643,6 +713,7 @@
         const color = DONUT_COLORS[i % DONUT_COLORS.length];
         const seg = `
           <circle
+            class="donut-seg"
             cx="72"
             cy="72"
             r="${radius}"
@@ -706,7 +777,7 @@
     }
 
     el.transactionList.innerHTML = items
-      .map((tx) => {
+      .map((tx, idx) => {
         const isIncome = tx.type === "income";
         const isTransfer = tx.type === "transfer";
         const iconChar = isTransfer ? "⇄" : isIncome ? "↓" : "↑";
@@ -718,9 +789,10 @@
         const metaFirst = isTransfer
           ? `${tx.fromMethod} → ${tx.toMethod}`
           : `${tx.category} • ${tx.method || "Tunai"}`;
+        const delayMs = Math.min(idx, 8) * 35;
 
         return `
-          <article class="tx-item" data-id="${escapeHtml(tx.id)}">
+          <article class="tx-item" data-id="${escapeHtml(tx.id)}" style="animation-delay:${delayMs}ms">
             <div class="tx-left">
               <div class="tx-icon ${escapeHtml(tx.type)}" aria-hidden="true">
                 ${iconChar}
@@ -1405,7 +1477,8 @@
       if (e.target.closest(".edit")) {
         startEditTransaction(id);
       } else if (e.target.closest(".delete")) {
-        deleteTransaction(id);
+        card.classList.add("removing");
+        setTimeout(() => deleteTransaction(id), 170);
       }
     });
 
