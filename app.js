@@ -156,6 +156,8 @@
   let toastTimer = null;
   let sbClient = null;
   let sbUser = null;
+  let sbChannel = null;
+  let realtimeConnected = false;
   let hasPendingLocalMigration = false;
 
   // Date & Format Helpers
@@ -903,7 +905,9 @@
 
     if (sbUser) {
       el.cloudDot.classList.add("online");
-      el.cloudStatusText.textContent = `Cloud aktif: ${sbUser.email}`;
+      el.cloudStatusText.textContent = realtimeConnected
+        ? `Cloud Live: ${sbUser.email}`
+        : `Cloud aktif: ${sbUser.email}`;
       el.cloudAuthBtn.textContent = "Keluar Cloud";
       el.cloudSyncBtn.classList.remove("hidden");
       el.cloudMigrateBtn.classList.toggle("hidden", !hasPendingLocalMigration);
@@ -1124,8 +1128,147 @@
     }
   }
 
+  function isSameTx(a, b) {
+    return (
+      a.id === b.id &&
+      a.type === b.type &&
+      a.amount === b.amount &&
+      a.category === b.category &&
+      a.method === b.method &&
+      a.fromMethod === b.fromMethod &&
+      a.toMethod === b.toMethod &&
+      a.date === b.date &&
+      a.note === b.note
+    );
+  }
+
+  function isSameDebt(a, b) {
+    return (
+      a.id === b.id &&
+      a.kind === b.kind &&
+      a.person === b.person &&
+      a.amount === b.amount &&
+      a.note === b.note &&
+      Boolean(a.settled) === Boolean(b.settled)
+    );
+  }
+
+  function handleRealtimeTransaction(payload) {
+    if (hasPendingLocalMigration) return;
+    if (payload.eventType === "DELETE") {
+      const deletedId = payload.old?.id;
+      if (!deletedId) return;
+      const idx = state.transactions.findIndex((t) => t.id === deletedId);
+      if (idx === -1) return;
+      state.transactions.splice(idx, 1);
+      if (el.editingId.value === deletedId) resetForm();
+      saveState();
+      renderAll();
+      return;
+    }
+    if (!payload.new) return;
+    const incoming = fromDbTransaction(payload.new);
+    const idx = state.transactions.findIndex((t) => t.id === incoming.id);
+    if (idx !== -1) {
+      if (isSameTx(state.transactions[idx], incoming)) return;
+      state.transactions[idx] = incoming;
+    } else {
+      state.transactions.unshift(incoming);
+    }
+    saveState();
+    renderAll();
+  }
+
+  function handleRealtimeDebt(payload) {
+    if (hasPendingLocalMigration) return;
+    if (payload.eventType === "DELETE") {
+      const deletedId = payload.old?.id;
+      if (!deletedId) return;
+      const idx = state.debts.findIndex((d) => d.id === deletedId);
+      if (idx === -1) return;
+      state.debts.splice(idx, 1);
+      saveState();
+      renderDebts();
+      return;
+    }
+    if (!payload.new) return;
+    const incoming = fromDbDebt(payload.new);
+    const idx = state.debts.findIndex((d) => d.id === incoming.id);
+    if (idx !== -1) {
+      if (isSameDebt(state.debts[idx], incoming)) return;
+      state.debts[idx] = incoming;
+    } else {
+      state.debts.unshift(incoming);
+    }
+    saveState();
+    renderDebts();
+  }
+
+  function handleRealtimeSettings(payload) {
+    if (hasPendingLocalMigration || !payload.new) return;
+    const row = payload.new;
+    const nextBudget = Number(row.monthly_budget) || DEFAULT_STATE.monthlyBudget;
+    const nextGoal = {
+      name: row.goal_name || DEFAULT_STATE.goal.name,
+      target: Number(row.goal_target) || DEFAULT_STATE.goal.target,
+      saved: Math.max(0, Number(row.goal_saved) || 0),
+    };
+    if (
+      nextBudget === state.monthlyBudget &&
+      nextGoal.name === state.goal.name &&
+      nextGoal.target === state.goal.target &&
+      nextGoal.saved === state.goal.saved
+    ) {
+      return;
+    }
+    state.monthlyBudget = nextBudget;
+    state.goal = nextGoal;
+    saveState();
+    renderSummary();
+    renderGoal();
+  }
+
+  function stopRealtimeSubscription() {
+    realtimeConnected = false;
+    if (sbChannel && sbClient && typeof sbClient.removeChannel === "function") {
+      sbClient.removeChannel(sbChannel);
+    }
+    sbChannel = null;
+  }
+
+  function startRealtimeSubscription() {
+    stopRealtimeSubscription();
+    if (!sbClient || !sbUser || typeof sbClient.channel !== "function") {
+      renderCloudStatus();
+      return;
+    }
+
+    sbChannel = sbClient
+      .channel(`dompetku_live_${sbUser.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transactions" },
+        handleRealtimeTransaction
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "debts" },
+        handleRealtimeDebt
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "user_settings" },
+        handleRealtimeSettings
+      )
+      .subscribe((status) => {
+        realtimeConnected = status === "SUBSCRIBED";
+        renderCloudStatus();
+      });
+  }
+
   async function initSupabaseClient() {
     const cfg = getSupabaseConfig();
+    stopRealtimeSubscription();
     sbClient = null;
     sbUser = null;
     hasPendingLocalMigration = false;
@@ -1147,16 +1290,23 @@
       renderCloudStatus();
       if (sbUser) {
         await loadFromCloud(true);
+        startRealtimeSubscription();
       }
 
       sbClient.auth.onAuthStateChange(async (_event, session) => {
         const nextUser = session?.user || null;
         const changed = nextUser?.id !== sbUser?.id;
         sbUser = nextUser;
-        if (!sbUser) hasPendingLocalMigration = false;
+        if (!sbUser) {
+          hasPendingLocalMigration = false;
+          stopRealtimeSubscription();
+          renderCloudStatus();
+          return;
+        }
         renderCloudStatus();
-        if (sbUser && changed) {
+        if (changed) {
           await loadFromCloud(false);
+          startRealtimeSubscription();
         }
       });
     } catch {
@@ -1680,6 +1830,7 @@
     el.cloudMigrateBtn.addEventListener("click", sbUploadLocalData);
     el.cloudAuthBtn.addEventListener("click", async () => {
       if (sbUser && sbClient) {
+        stopRealtimeSubscription();
         await sbClient.auth.signOut();
         sbUser = null;
         hasPendingLocalMigration = false;
@@ -1951,6 +2102,7 @@
           }
           sbUser = data.session.user;
           await loadFromCloud(false);
+          startRealtimeSubscription();
           showToast("Akun dibuat & terhubung ke cloud!");
           return true;
         }
@@ -1964,6 +2116,7 @@
         }
         sbUser = data.user;
         await loadFromCloud(false);
+        startRealtimeSubscription();
         showToast("Berhasil masuk ke cloud!");
         return true;
       },
@@ -1994,6 +2147,14 @@
     bindEvents();
     renderAll();
     initSupabaseClient();
+
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && sbClient && sbUser) {
+          loadFromCloud(true);
+        }
+      });
+    }
 
     if (
       typeof navigator !== "undefined" &&

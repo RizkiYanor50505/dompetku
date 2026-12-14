@@ -70,3 +70,20 @@ create policy "debts_own" on public.debts
   to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+
+-- Aktifkan Supabase Realtime agar perubahan antar perangkat sinkron otomatis tanpa refresh
+do $$
+begin
+  alter publication supabase_realtime add table public.user_settings;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.transactions;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.debts;
+exception when duplicate_object then null;
+end $$;
