@@ -126,9 +126,11 @@
     appModal: document.getElementById("appModal"),
     modalTitle: document.getElementById("modalTitle"),
     modalBody: document.getElementById("modalBody"),
+    modalFeedback: document.getElementById("modalFeedback"),
     modalForm: document.getElementById("modalForm"),
     modalCloseBtn: document.getElementById("modalCloseBtn"),
     modalCancelBtn: document.getElementById("modalCancelBtn"),
+    modalSaveBtn: document.getElementById("modalSaveBtn"),
 
     toast: document.getElementById("toast"),
   };
@@ -1091,15 +1093,32 @@
   }
 
   // Modal Helper
-  function openModal(title, bodyHtml, onSubmit) {
+  function setModalFeedback(message) {
+    if (!el.modalFeedback) return;
+    if (!message) {
+      el.modalFeedback.textContent = "";
+      el.modalFeedback.classList.add("hidden");
+      return;
+    }
+    el.modalFeedback.textContent = message;
+    el.modalFeedback.classList.remove("hidden");
+  }
+
+  function openModal(title, bodyHtml, onSubmit, saveLabel = "Simpan") {
     el.modalTitle.textContent = title;
     el.modalBody.innerHTML = bodyHtml;
+    setModalFeedback("");
+    if (el.modalSaveBtn) {
+      el.modalSaveBtn.textContent = saveLabel;
+      el.modalSaveBtn.disabled = false;
+    }
     activeModalHandler = onSubmit;
     el.appModal.showModal();
   }
 
   function closeModal() {
     activeModalHandler = null;
+    setModalFeedback("");
     el.appModal.close();
   }
 
@@ -1608,8 +1627,24 @@
     // Modal Controls
     el.modalForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (activeModalHandler && (await activeModalHandler())) {
-        closeModal();
+      if (!activeModalHandler) return;
+      setModalFeedback("");
+      const prevLabel = el.modalSaveBtn ? el.modalSaveBtn.textContent : "Simpan";
+      if (el.modalSaveBtn) {
+        el.modalSaveBtn.disabled = true;
+        el.modalSaveBtn.textContent = "Memproses...";
+      }
+      try {
+        if (await activeModalHandler()) {
+          closeModal();
+        }
+      } finally {
+        if (el.modalSaveBtn) {
+          el.modalSaveBtn.disabled = false;
+          if (el.modalSaveBtn.textContent === "Memproses...") {
+            el.modalSaveBtn.textContent = prevLabel;
+          }
+        }
       }
     });
     el.modalCloseBtn.addEventListener("click", closeModal);
@@ -1703,6 +1738,29 @@
     );
   }
 
+  function formatAuthError(err, isSignup) {
+    const msg = String(err?.message || "");
+    const lower = msg.toLowerCase();
+    if (err?.status === 429 || lower.includes("security purposes") || lower.includes("rate limit")) {
+      return "Terlalu banyak percobaan. Tunggu ~1 menit lalu coba lagi.";
+    }
+    if (
+      isSignup &&
+      (lower.includes("already registered") ||
+        lower.includes("duplicate") ||
+        err?.status === 500)
+    ) {
+      return "Email ini sudah terdaftar. Silakan pindah ke tab 'Masuk' (dan cek email konfirmasi jika belum aktif).";
+    }
+    if (lower.includes("email not confirmed")) {
+      return "Email belum dikonfirmasi. Cek inbox/Spam Gmail, atau matikan 'Confirm email' di Supabase Auth.";
+    }
+    if (lower.includes("invalid login credentials")) {
+      return "Email atau password salah.";
+    }
+    return msg || "Terjadi kesalahan. Coba lagi.";
+  }
+
   function openAuthModal() {
     let mode = "login";
     openModal(
@@ -1725,13 +1783,13 @@
         const email = document.getElementById("modalAuthEmail").value.trim();
         const password = document.getElementById("modalAuthPassword").value;
         if (!email || password.length < 6) {
-          showToast("Email valid & password min. 6 karakter wajib diisi.");
+          setModalFeedback("Email valid dan password minimal 6 karakter wajib diisi.");
           return false;
         }
         if (mode === "signup") {
           const { data, error } = await sbClient.auth.signUp({ email, password });
           if (error) {
-            showToast(`Gagal daftar: ${error.message}`);
+            setModalFeedback(formatAuthError(error, true));
             return false;
           }
           if (!data.session) {
@@ -1750,19 +1808,24 @@
           password,
         });
         if (error) {
-          showToast(`Gagal masuk: ${error.message}`);
+          setModalFeedback(formatAuthError(error, false));
           return false;
         }
         sbUser = data.user;
         await loadFromCloud(false);
         showToast("Berhasil masuk ke cloud!");
         return true;
-      }
+      },
+      "Masuk"
     );
 
     el.modalBody.querySelectorAll("[data-auth-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         mode = btn.dataset.authMode;
+        setModalFeedback("");
+        if (el.modalSaveBtn) {
+          el.modalSaveBtn.textContent = mode === "signup" ? "Daftar" : "Masuk";
+        }
         el.modalBody.querySelectorAll("[data-auth-mode]").forEach((b) => {
           b.classList.toggle("active", b === btn);
         });

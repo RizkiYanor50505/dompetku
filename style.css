@@ -1033,6 +1033,16 @@ select:focus {
   color: #fff;
 }
 
+.modal-feedback {
+  margin: 0.65rem 0 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  background: var(--expense-soft);
+  color: var(--expense);
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .summary-grid {
