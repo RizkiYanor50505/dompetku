@@ -44,6 +44,11 @@ alter table public.user_settings enable row level security;
 alter table public.transactions enable row level security;
 alter table public.debts enable row level security;
 
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on table public.user_settings to authenticated, service_role;
+grant select, insert, update, delete on table public.transactions to authenticated, service_role;
+grant select, insert, update, delete on table public.debts to authenticated, service_role;
+
 -- Kebijakan keamanan (RLS): tiap user hanya bisa akses datanya sendiri
 drop policy if exists "user_settings_own" on public.user_settings;
 create policy "user_settings_own" on public.user_settings
