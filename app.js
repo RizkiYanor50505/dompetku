@@ -1654,13 +1654,16 @@
       if (idx === -1) return;
 
       if (e.target.closest(".toggle-debt")) {
-        state.debts[idx].settled = !state.debts[idx].settled;
-        saveState();
-        renderDebts();
-        sbUpsertDebt(state.debts[idx]);
-        showToast(
-          state.debts[idx].settled ? "Ditandai lunas!" : "Status dibuka kembali."
-        );
+        const item = state.debts[idx];
+        if (item.settled) {
+          item.settled = false;
+          saveState();
+          renderDebts();
+          sbUpsertDebt(item);
+          showToast("Status dibuka kembali.");
+          return;
+        }
+        openSettleDebtModal(item);
       } else if (e.target.closest(".delete-debt")) {
         const deletedId = state.debts[idx].id;
         state.debts.splice(idx, 1);
@@ -1773,6 +1776,81 @@
       }
       showToast("Semua data telah dihapus.");
     });
+  }
+
+  function openSettleDebtModal(item) {
+    const isDebt = item.kind === "debt";
+    const desc = isDebt
+      ? `Bayar hutang ke <strong>${escapeHtml(item.person)}</strong> sebesar <strong>${formatRupiah(item.amount)}</strong>.`
+      : `Terima pengembalian piutang dari <strong>${escapeHtml(item.person)}</strong> sebesar <strong>${formatRupiah(item.amount)}</strong>.`;
+
+    openModal(
+      isDebt ? "Lunasi Hutang" : "Lunasi Piutang",
+      `
+        <p class="muted-text" style="margin-bottom:0.85rem;">${desc}</p>
+        <div class="form-group">
+          <label for="modalSettleMode">Tindakan</label>
+          <select id="modalSettleMode">
+            <option value="record">Lunas &amp; catat ke transaksi dompet (${isDebt ? "Uang Keluar" : "Uang Masuk"})</option>
+            <option value="only">Tandai lunas saja (tanpa ubah saldo)</option>
+          </select>
+        </div>
+        <div class="form-group" id="modalSettleWalletGroup">
+          <label for="modalSettleWallet">Pilih Dompet</label>
+          <select id="modalSettleWallet">
+            ${WALLETS.map(
+              (w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`
+            ).join("")}
+          </select>
+        </div>
+      `,
+      async () => {
+        const mode = document.getElementById("modalSettleMode").value;
+        const wallet = document.getElementById("modalSettleWallet").value;
+
+        item.settled = true;
+        let createdTx = null;
+
+        if (mode === "record") {
+          createdTx = {
+            id: generateId(),
+            type: isDebt ? "expense" : "income",
+            amount: item.amount,
+            category: isDebt ? "Lainnya" : "Pengembalian Hutang",
+            method: wallet,
+            date: getTodayISO(),
+            note: isDebt
+              ? `Bayar hutang: ${item.person}`
+              : `Piutang lunas: ${item.person}`,
+            createdAt: Date.now(),
+          };
+          state.transactions.push(createdTx);
+          if (el.monthFilter.value && !createdTx.date.startsWith(el.monthFilter.value)) {
+            el.monthFilter.value = createdTx.date.slice(0, 7);
+          }
+        }
+
+        saveState();
+        renderAll();
+        await sbUpsertDebt(item);
+        if (createdTx) await sbUpsertTransaction(createdTx);
+        showToast(
+          createdTx
+            ? "Dilunasi & dicatat ke transaksi dompet!"
+            : "Ditandai lunas!"
+        );
+        return true;
+      },
+      "Konfirmasi"
+    );
+
+    const modeSelect = document.getElementById("modalSettleMode");
+    const walletGroup = document.getElementById("modalSettleWalletGroup");
+    if (modeSelect && walletGroup) {
+      modeSelect.addEventListener("change", () => {
+        walletGroup.classList.toggle("hidden", modeSelect.value === "only");
+      });
+    }
   }
 
   function openSupabaseConfigModal() {
