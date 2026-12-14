@@ -48,17 +48,20 @@ alter table public.debts enable row level security;
 drop policy if exists "user_settings_own" on public.user_settings;
 create policy "user_settings_own" on public.user_settings
   for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "transactions_own" on public.transactions;
 create policy "transactions_own" on public.transactions
   for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "debts_own" on public.debts;
 create policy "debts_own" on public.debts
   for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);

@@ -1,7 +1,5 @@
-// Opsional: Isi Project URL dan Anon Key Supabase kamu di sini
-// agar otomatis terhubung di semua perangkat (HP & Laptop) tanpa perlu input manual.
-// Aman disimpan di frontend selama Row Level Security (RLS) aktif dari supabase-schema.sql.
+// Konfigurasi Supabase untuk DompetKu (publishable key aman di frontend dengan RLS aktif).
 window.DOMPETKU_SUPABASE = {
-  url: "",
-  anonKey: "",
+  url: "https://cpqkvkbzbzfuvdlklmjs.supabase.co",
+  anonKey: "sb_publishable_UBeDzwmVjRtwmDIlP6JPAw_TtfimoLJ",
 };
