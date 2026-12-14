@@ -3,6 +3,7 @@
 
   const STORAGE_KEY = "dompet_ku_state_v1";
   const LEGACY_STORAGE_KEY = "dompet_pkl_state_v1";
+  const SUPABASE_CFG_KEY = "dompet_ku_supabase_cfg_v1";
 
   const WALLETS = ["Tunai", "QRIS / E-Wallet", "Transfer Bank"];
 
@@ -115,6 +116,13 @@
     categoryFilter: document.getElementById("categoryFilter"),
     transactionList: document.getElementById("transactionList"),
 
+    cloudDot: document.getElementById("cloudDot"),
+    cloudStatusText: document.getElementById("cloudStatusText"),
+    cloudSyncBtn: document.getElementById("cloudSyncBtn"),
+    cloudMigrateBtn: document.getElementById("cloudMigrateBtn"),
+    cloudAuthBtn: document.getElementById("cloudAuthBtn"),
+    cloudConfigBtn: document.getElementById("cloudConfigBtn"),
+
     appModal: document.getElementById("appModal"),
     modalTitle: document.getElementById("modalTitle"),
     modalBody: document.getElementById("modalBody"),
@@ -128,6 +136,9 @@
   let state = loadState();
   let activeModalHandler = null;
   let toastTimer = null;
+  let sbClient = null;
+  let sbUser = null;
+  let hasPendingLocalMigration = false;
 
   // Date & Format Helpers
   function getTodayISO() {
@@ -192,11 +203,21 @@
       .replace(/'/g, "&#39;");
   }
 
-  function generateId(prefix = "tx") {
+  function generateId() {
     if (typeof crypto !== "undefined" && crypto.randomUUID) {
       return crypto.randomUUID();
     }
-    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  function isUuid(id) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      String(id || "")
+    );
   }
 
   // Persistence & Legacy Migration
@@ -780,7 +801,293 @@
     if (el.editingId.value === id) resetForm();
     saveState();
     renderAll();
+    sbDeleteTransaction(id);
     showToast("Transaksi dihapus.");
+  }
+
+  // Supabase Cloud Sync Helpers
+  function getSupabaseConfig() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SUPABASE_CFG_KEY) || "null");
+      if (saved?.url && saved?.anonKey) {
+        return { url: saved.url.trim(), anonKey: saved.anonKey.trim() };
+      }
+    } catch {
+      // ignore invalid saved config
+    }
+    const globalCfg =
+      typeof window !== "undefined" ? window.DOMPETKU_SUPABASE : null;
+    if (globalCfg?.url && globalCfg?.anonKey) {
+      return { url: globalCfg.url.trim(), anonKey: globalCfg.anonKey.trim() };
+    }
+    return { url: "", anonKey: "" };
+  }
+
+  function renderCloudStatus() {
+    const cfg = getSupabaseConfig();
+    el.cloudDot.classList.remove("ready", "online");
+
+    if (sbUser) {
+      el.cloudDot.classList.add("online");
+      el.cloudStatusText.textContent = `Cloud aktif: ${sbUser.email}`;
+      el.cloudAuthBtn.textContent = "Keluar Cloud";
+      el.cloudSyncBtn.classList.remove("hidden");
+      el.cloudMigrateBtn.classList.toggle("hidden", !hasPendingLocalMigration);
+    } else if (cfg.url && cfg.anonKey) {
+      el.cloudDot.classList.add("ready");
+      el.cloudStatusText.textContent = "Cloud siap — silakan masuk untuk sinkronisasi";
+      el.cloudAuthBtn.textContent = "Masuk Cloud";
+      el.cloudSyncBtn.classList.add("hidden");
+      el.cloudMigrateBtn.classList.add("hidden");
+    } else {
+      el.cloudStatusText.textContent = "Mode Lokal (tersimpan di browser)";
+      el.cloudAuthBtn.textContent = "Masuk Cloud";
+      el.cloudSyncBtn.classList.add("hidden");
+      el.cloudMigrateBtn.classList.add("hidden");
+    }
+  }
+
+  function toDbTransaction(tx) {
+    return {
+      id: isUuid(tx.id) ? tx.id : generateId(),
+      user_id: sbUser.id,
+      type: tx.type,
+      amount: Math.round(tx.amount),
+      category: tx.type === "transfer" ? null : tx.category || "Lainnya",
+      method: tx.type === "transfer" ? null : tx.method || "Tunai",
+      from_method: tx.type === "transfer" ? tx.fromMethod : null,
+      to_method: tx.type === "transfer" ? tx.toMethod : null,
+      date: tx.date,
+      note: tx.note || "",
+      created_at: Number(tx.createdAt) || Date.now(),
+    };
+  }
+
+  function fromDbTransaction(row) {
+    return {
+      id: row.id,
+      type: row.type,
+      amount: Number(row.amount),
+      category: row.category || "Lainnya",
+      method: row.method || "Tunai",
+      fromMethod: row.from_method || "Transfer Bank",
+      toMethod: row.to_method || "QRIS / E-Wallet",
+      date: row.date,
+      note: row.note || "",
+      createdAt: Number(row.created_at) || Date.now(),
+    };
+  }
+
+  function toDbDebt(item) {
+    return {
+      id: isUuid(item.id) ? item.id : generateId(),
+      user_id: sbUser.id,
+      kind: item.kind === "debt" ? "debt" : "receivable",
+      person: item.person,
+      amount: Math.round(item.amount),
+      note: item.note || "",
+      settled: Boolean(item.settled),
+      created_at: Number(item.createdAt) || Date.now(),
+    };
+  }
+
+  function fromDbDebt(row) {
+    return {
+      id: row.id,
+      kind: row.kind === "debt" ? "debt" : "receivable",
+      person: row.person,
+      amount: Number(row.amount),
+      note: row.note || "",
+      settled: Boolean(row.settled),
+      createdAt: Number(row.created_at) || Date.now(),
+    };
+  }
+
+  async function sbUpsertTransaction(tx) {
+    if (!sbClient || !sbUser) return;
+    const { error } = await sbClient
+      .from("transactions")
+      .upsert(toDbTransaction(tx), { onConflict: "id" });
+    if (error) showToast(`Gagal sinkron transaksi: ${error.message}`);
+  }
+
+  async function sbDeleteTransaction(id) {
+    if (!sbClient || !sbUser || !isUuid(id)) return;
+    const { error } = await sbClient
+      .from("transactions")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", sbUser.id);
+    if (error) showToast(`Gagal hapus di cloud: ${error.message}`);
+  }
+
+  async function sbUpsertDebt(item) {
+    if (!sbClient || !sbUser) return;
+    const { error } = await sbClient
+      .from("debts")
+      .upsert(toDbDebt(item), { onConflict: "id" });
+    if (error) showToast(`Gagal sinkron hutang/piutang: ${error.message}`);
+  }
+
+  async function sbDeleteDebt(id) {
+    if (!sbClient || !sbUser || !isUuid(id)) return;
+    const { error } = await sbClient
+      .from("debts")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", sbUser.id);
+    if (error) showToast(`Gagal hapus catatan di cloud: ${error.message}`);
+  }
+
+  async function sbSaveSettings() {
+    if (!sbClient || !sbUser) return;
+    const { error } = await sbClient.from("user_settings").upsert(
+      {
+        user_id: sbUser.id,
+        monthly_budget: state.monthlyBudget,
+        goal_name: state.goal.name,
+        goal_target: state.goal.target,
+        goal_saved: state.goal.saved,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    );
+    if (error) showToast(`Gagal simpan pengaturan cloud: ${error.message}`);
+  }
+
+  async function sbUploadLocalData() {
+    if (!sbClient || !sbUser) return;
+    try {
+      if (state.transactions.length > 0) {
+        const rows = state.transactions.map((tx) => {
+          const row = toDbTransaction(tx);
+          tx.id = row.id;
+          return row;
+        });
+        const { error } = await sbClient
+          .from("transactions")
+          .upsert(rows, { onConflict: "id" });
+        if (error) throw error;
+      }
+      if (state.debts.length > 0) {
+        const rows = state.debts.map((d) => {
+          const row = toDbDebt(d);
+          d.id = row.id;
+          return row;
+        });
+        const { error } = await sbClient
+          .from("debts")
+          .upsert(rows, { onConflict: "id" });
+        if (error) throw error;
+      }
+      await sbSaveSettings();
+      hasPendingLocalMigration = false;
+      saveState();
+      renderCloudStatus();
+      showToast("Data lokal berhasil di-upload ke Supabase!");
+    } catch (err) {
+      showToast(`Upload gagal: ${err.message}`);
+    }
+  }
+
+  async function loadFromCloud(silent = false) {
+    if (!sbClient || !sbUser) return;
+    try {
+      const [txRes, debtRes, setRes] = await Promise.all([
+        sbClient
+          .from("transactions")
+          .select("*")
+          .order("date", { ascending: false }),
+        sbClient
+          .from("debts")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        sbClient
+          .from("user_settings")
+          .select("*")
+          .eq("user_id", sbUser.id)
+          .maybeSingle(),
+      ]);
+
+      if (txRes.error) throw txRes.error;
+      if (debtRes.error) throw debtRes.error;
+      if (setRes.error) throw setRes.error;
+
+      const cloudEmpty =
+        txRes.data.length === 0 && debtRes.data.length === 0 && !setRes.data;
+      const localHasData =
+        state.transactions.length > 0 || state.debts.length > 0;
+
+      if (cloudEmpty && localHasData) {
+        hasPendingLocalMigration = true;
+        renderCloudStatus();
+        if (!silent) {
+          showToast(
+            "Cloud masih kosong — klik 'Upload Data Lokal' untuk memindahkan datamu."
+          );
+        }
+        return;
+      }
+
+      hasPendingLocalMigration = false;
+      state.transactions = txRes.data.map(fromDbTransaction);
+      state.debts = debtRes.data.map(fromDbDebt);
+      if (setRes.data) {
+        state.monthlyBudget =
+          Number(setRes.data.monthly_budget) || DEFAULT_STATE.monthlyBudget;
+        state.goal = {
+          name: setRes.data.goal_name || DEFAULT_STATE.goal.name,
+          target: Number(setRes.data.goal_target) || DEFAULT_STATE.goal.target,
+          saved: Math.max(0, Number(setRes.data.goal_saved) || 0),
+        };
+      }
+      saveState();
+      renderAll();
+      renderCloudStatus();
+      if (!silent) showToast("Data cloud berhasil disinkronkan.");
+    } catch (err) {
+      showToast(`Gagal memuat cloud: ${err.message}`);
+    }
+  }
+
+  async function initSupabaseClient() {
+    const cfg = getSupabaseConfig();
+    sbClient = null;
+    sbUser = null;
+    hasPendingLocalMigration = false;
+
+    if (
+      !cfg.url ||
+      !cfg.anonKey ||
+      typeof window === "undefined" ||
+      !window.supabase?.createClient
+    ) {
+      renderCloudStatus();
+      return;
+    }
+
+    try {
+      sbClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+      const { data } = await sbClient.auth.getSession();
+      sbUser = data?.session?.user || null;
+      renderCloudStatus();
+      if (sbUser) {
+        await loadFromCloud(true);
+      }
+
+      sbClient.auth.onAuthStateChange(async (_event, session) => {
+        const nextUser = session?.user || null;
+        const changed = nextUser?.id !== sbUser?.id;
+        sbUser = nextUser;
+        if (!sbUser) hasPendingLocalMigration = false;
+        renderCloudStatus();
+        if (sbUser && changed) {
+          await loadFromCloud(false);
+        }
+      });
+    } catch {
+      renderCloudStatus();
+    }
   }
 
   // Modal Helper
@@ -936,7 +1243,7 @@
     if (state.debts.length === 0) {
       state.debts.push(
         {
-          id: generateId("debt"),
+          id: generateId(),
           kind: "receivable",
           person: "Rizky (Patungan Makan)",
           amount: 25000,
@@ -945,7 +1252,7 @@
           createdAt: Date.now() - 2000,
         },
         {
-          id: generateId("debt"),
+          id: generateId(),
           kind: "debt",
           person: "Dina",
           amount: 15000,
@@ -959,7 +1266,11 @@
     el.monthFilter.value = getCurrentMonthISO();
     saveState();
     renderAll();
-    showToast("Contoh data harian ditambahkan.");
+    if (sbUser) {
+      sbUploadLocalData();
+    } else {
+      showToast("Contoh data harian ditambahkan.");
+    }
   }
 
   // Event Wiring
@@ -1037,6 +1348,7 @@
       }
 
       const editId = el.editingId.value;
+      let savedTx;
       if (editId) {
         const idx = state.transactions.findIndex((tx) => tx.id === editId);
         if (idx !== -1) {
@@ -1044,14 +1356,16 @@
             ...state.transactions[idx],
             ...payload,
           };
+          savedTx = state.transactions[idx];
           showToast("Transaksi berhasil diperbarui.");
         }
       } else {
-        state.transactions.push({
+        savedTx = {
           id: generateId(),
           ...payload,
           createdAt: Date.now(),
-        });
+        };
+        state.transactions.push(savedTx);
         showToast("Transaksi berhasil dicatat!");
       }
 
@@ -1062,6 +1376,7 @@
       saveState();
       resetForm();
       renderAll();
+      if (savedTx) sbUpsertTransaction(savedTx);
     });
 
     el.transactionList.addEventListener("click", (e) => {
@@ -1091,10 +1406,14 @@
         `,
         () => {
           const val = Number(document.getElementById("modalBudgetInput").value);
-          if (!val || val <= 0) return false;
+          if (!val || val <= 0) {
+            showToast("Nominal budget harus lebih dari Rp 0.");
+            return false;
+          }
           state.monthlyBudget = val;
           saveState();
           renderSummary();
+          sbSaveSettings();
           showToast("Budget bulanan diperbarui.");
           return true;
         }
@@ -1132,10 +1451,14 @@
             0,
             Number(document.getElementById("modalGoalSaved").value) || 0
           );
-          if (!name || !target || target <= 0) return false;
+          if (!name || !target || target <= 0) {
+            showToast("Nama dan target tabungan wajib diisi.");
+            return false;
+          }
           state.goal = { name, target, saved };
           saveState();
           renderGoal();
+          sbSaveSettings();
           showToast("Target tabungan disimpan.");
           return true;
         }
@@ -1148,6 +1471,7 @@
         state.goal.saved += add;
         saveState();
         renderGoal();
+        sbSaveSettings();
         showToast(`+${formatRupiah(add)} masuk ke target tabungan!`);
       });
     });
@@ -1163,10 +1487,14 @@
         `,
         () => {
           const val = Number(document.getElementById("modalCustomSave").value);
-          if (!val || val <= 0) return false;
+          if (!val || val <= 0) {
+            showToast("Nominal setoran harus lebih dari Rp 0.");
+            return false;
+          }
           state.goal.saved += val;
           saveState();
           renderGoal();
+          sbSaveSettings();
           showToast(`+${formatRupiah(val)} masuk ke target tabungan!`);
           return true;
         }
@@ -1203,18 +1531,23 @@
           const person = document.getElementById("modalDebtPerson").value.trim();
           const amount = Number(document.getElementById("modalDebtAmount").value);
           const note = document.getElementById("modalDebtNote").value.trim();
-          if (!person || !amount || amount <= 0) return false;
-          state.debts.push({
-            id: generateId("debt"),
+          if (!person || !amount || amount <= 0) {
+            showToast("Nama orang dan nominal wajib diisi.");
+            return false;
+          }
+          const newDebt = {
+            id: generateId(),
             kind: kind === "debt" ? "debt" : "receivable",
             person,
             amount,
             note,
             settled: false,
             createdAt: Date.now(),
-          });
+          };
+          state.debts.push(newDebt);
           saveState();
           renderDebts();
+          sbUpsertDebt(newDebt);
           showToast("Catatan hutang/piutang disimpan.");
           return true;
         }
@@ -1232,24 +1565,51 @@
         state.debts[idx].settled = !state.debts[idx].settled;
         saveState();
         renderDebts();
+        sbUpsertDebt(state.debts[idx]);
         showToast(
           state.debts[idx].settled ? "Ditandai lunas!" : "Status dibuka kembali."
         );
       } else if (e.target.closest(".delete-debt")) {
+        const deletedId = state.debts[idx].id;
         state.debts.splice(idx, 1);
         saveState();
         renderDebts();
+        sbDeleteDebt(deletedId);
         showToast("Catatan dihapus.");
       }
     });
 
+    // Cloud Sync Controls
+    el.cloudConfigBtn.addEventListener("click", openSupabaseConfigModal);
+    el.cloudSyncBtn.addEventListener("click", () => loadFromCloud(false));
+    el.cloudMigrateBtn.addEventListener("click", sbUploadLocalData);
+    el.cloudAuthBtn.addEventListener("click", async () => {
+      if (sbUser && sbClient) {
+        await sbClient.auth.signOut();
+        sbUser = null;
+        hasPendingLocalMigration = false;
+        renderCloudStatus();
+        showToast("Keluar dari akun cloud (kembali ke mode lokal).");
+        return;
+      }
+      const cfg = getSupabaseConfig();
+      if (!cfg.url || !cfg.anonKey) {
+        showToast("Isi Project URL & Anon Key Supabase dulu.");
+        openSupabaseConfigModal();
+        return;
+      }
+      if (!sbClient) {
+        showToast("Library Supabase belum termuat (cek koneksi internet).");
+        return;
+      }
+      openAuthModal();
+    });
+
     // Modal Controls
-    el.modalForm.addEventListener("submit", (e) => {
+    el.modalForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (activeModalHandler && activeModalHandler()) {
+      if (activeModalHandler && (await activeModalHandler())) {
         closeModal();
-      } else {
-        showToast("Periksa kembali input yang diisi.");
       }
     });
     el.modalCloseBtn.addEventListener("click", closeModal);
@@ -1273,6 +1633,7 @@
           applyTheme(state.theme);
           saveState();
           renderAll();
+          if (sbUser) sbUploadLocalData();
           showToast("Data backup berhasil dipulihkan!");
         } catch {
           showToast("File JSON tidak valid.");
@@ -1284,7 +1645,7 @@
 
     el.seedDemoBtn.addEventListener("click", seedDemoData);
 
-    el.clearAllBtn.addEventListener("click", () => {
+    el.clearAllBtn.addEventListener("click", async () => {
       if (!confirm("Yakin ingin menghapus seluruh catatan dan reset data?")) {
         return;
       }
@@ -1295,7 +1656,117 @@
       saveState();
       resetForm();
       renderAll();
+      if (sbClient && sbUser) {
+        await Promise.all([
+          sbClient.from("transactions").delete().eq("user_id", sbUser.id),
+          sbClient.from("debts").delete().eq("user_id", sbUser.id),
+          sbSaveSettings(),
+        ]);
+      }
       showToast("Semua data telah dihapus.");
+    });
+  }
+
+  function openSupabaseConfigModal() {
+    const cfg = getSupabaseConfig();
+    openModal(
+      "Konfigurasi Supabase",
+      `
+        <p class="muted-text" style="margin-bottom:0.8rem;">
+          Ambil <strong>Project URL</strong> dan <strong>Anon Key</strong> dari dashboard Supabase → <em>Project Settings → API</em>.
+        </p>
+        <div class="form-group">
+          <label for="modalSbUrl">Project URL</label>
+          <input type="url" id="modalSbUrl" value="${escapeHtml(
+            cfg.url
+          )}" placeholder="https://xxxxxx.supabase.co" required />
+        </div>
+        <div class="form-group">
+          <label for="modalSbKey">Anon / Publishable Key</label>
+          <input type="text" id="modalSbKey" value="${escapeHtml(
+            cfg.anonKey
+          )}" placeholder="eyJhbGciOi..." required />
+        </div>
+      `,
+      async () => {
+        const url = document.getElementById("modalSbUrl").value.trim().replace(/\/+$/, "");
+        const anonKey = document.getElementById("modalSbKey").value.trim();
+        if (!url || !anonKey) {
+          showToast("URL dan Anon Key wajib diisi.");
+          return false;
+        }
+        localStorage.setItem(SUPABASE_CFG_KEY, JSON.stringify({ url, anonKey }));
+        await initSupabaseClient();
+        showToast("Konfigurasi Supabase disimpan.");
+        return true;
+      }
+    );
+  }
+
+  function openAuthModal() {
+    let mode = "login";
+    openModal(
+      "Masuk / Daftar Cloud",
+      `
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab active" data-auth-mode="login">Masuk</button>
+          <button type="button" class="auth-tab" data-auth-mode="signup">Daftar Baru</button>
+        </div>
+        <div class="form-group">
+          <label for="modalAuthEmail">Email</label>
+          <input type="email" id="modalAuthEmail" placeholder="nama@email.com" required />
+        </div>
+        <div class="form-group">
+          <label for="modalAuthPassword">Password (min. 6 karakter)</label>
+          <input type="password" id="modalAuthPassword" minlength="6" placeholder="••••••" required />
+        </div>
+      `,
+      async () => {
+        const email = document.getElementById("modalAuthEmail").value.trim();
+        const password = document.getElementById("modalAuthPassword").value;
+        if (!email || password.length < 6) {
+          showToast("Email valid & password min. 6 karakter wajib diisi.");
+          return false;
+        }
+        if (mode === "signup") {
+          const { data, error } = await sbClient.auth.signUp({ email, password });
+          if (error) {
+            showToast(`Gagal daftar: ${error.message}`);
+            return false;
+          }
+          if (!data.session) {
+            showToast(
+              "Akun dibuat! Cek email untuk konfirmasi, atau matikan Confirm Email di Supabase."
+            );
+            return true;
+          }
+          sbUser = data.session.user;
+          await loadFromCloud(false);
+          showToast("Akun dibuat & terhubung ke cloud!");
+          return true;
+        }
+        const { data, error } = await sbClient.auth.signInWithPassword({
+          email,
+          password,
+        });
+        if (error) {
+          showToast(`Gagal masuk: ${error.message}`);
+          return false;
+        }
+        sbUser = data.user;
+        await loadFromCloud(false);
+        showToast("Berhasil masuk ke cloud!");
+        return true;
+      }
+    );
+
+    el.modalBody.querySelectorAll("[data-auth-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        mode = btn.dataset.authMode;
+        el.modalBody.querySelectorAll("[data-auth-mode]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+      });
     });
   }
 
@@ -1308,6 +1779,7 @@
     populateCategoryFilter();
     bindEvents();
     renderAll();
+    initSupabaseClient();
 
     if (
       typeof navigator !== "undefined" &&

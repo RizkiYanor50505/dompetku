@@ -1,8 +1,9 @@
-const CACHE_NAME = "dompetku-v2";
+const CACHE_NAME = "dompetku-v3";
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
+  "./supabase-config.js",
   "./app.js",
   "./manifest.json",
   "./icon.svg"

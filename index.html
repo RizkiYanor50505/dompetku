@@ -43,6 +43,20 @@
       </div>
     </header>
 
+    <!-- Cloud Sync Bar -->
+    <section class="cloud-bar" aria-label="Status Sinkronisasi Cloud">
+      <div class="cloud-status">
+        <span class="cloud-dot" id="cloudDot" aria-hidden="true"></span>
+        <span id="cloudStatusText">Mode Lokal (tersimpan di browser)</span>
+      </div>
+      <div class="cloud-actions">
+        <button type="button" id="cloudSyncBtn" class="btn btn-ghost btn-sm hidden">↻ Sinkron</button>
+        <button type="button" id="cloudMigrateBtn" class="btn btn-secondary btn-sm hidden">↑ Upload Data Lokal</button>
+        <button type="button" id="cloudAuthBtn" class="btn btn-secondary btn-sm">Masuk Cloud</button>
+        <button type="button" id="cloudConfigBtn" class="btn btn-ghost btn-sm">⚙ Config Supabase</button>
+      </div>
+    </section>
+
     <!-- Summary Cards -->
     <section class="summary-grid" aria-label="Ringkasan Keuangan">
       <article class="summary-card card-balance">
@@ -347,6 +361,8 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
