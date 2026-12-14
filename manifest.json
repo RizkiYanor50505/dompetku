@@ -1,0 +1,18 @@
+{
+  "name": "DompetKu — Catatan Keuangan Harian",
+  "short_name": "DompetKu",
+  "description": "Catat uang masuk, uang keluar, saldo dompet, budget harian, target tabungan, dan hutang/piutang.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#2563eb",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

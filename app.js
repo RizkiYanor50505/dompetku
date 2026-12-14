@@ -1,0 +1,1323 @@
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "dompet_ku_state_v1";
+  const LEGACY_STORAGE_KEY = "dompet_pkl_state_v1";
+
+  const WALLETS = ["Tunai", "QRIS / E-Wallet", "Transfer Bank"];
+
+  const CATEGORIES = {
+    income: [
+      "Gaji / Honor",
+      "Uang Saku",
+      "Freelance / Proyek",
+      "Bonus / Hadiah",
+      "Pengembalian Hutang",
+      "Lainnya",
+    ],
+    expense: [
+      "Makan & Minum",
+      "Transportasi",
+      "Belanja Harian",
+      "Tagihan & Kuota",
+      "Kos / Rumah",
+      "Hiburan & Nongkrong",
+      "Kesehatan",
+      "Kerja / PKL / Kuliah",
+      "Tabungan",
+      "Lainnya",
+    ],
+  };
+
+  const DONUT_COLORS = [
+    "#2563eb",
+    "#e11d48",
+    "#d97706",
+    "#059669",
+    "#7c3aed",
+    "#0891b2",
+  ];
+
+  const DEFAULT_STATE = {
+    transactions: [],
+    debts: [],
+    monthlyBudget: 1000000,
+    goal: {
+      name: "Dana Darurat / Kebutuhan",
+      target: 500000,
+      saved: 0,
+    },
+    theme: "light",
+  };
+
+  // DOM References
+  const el = {
+    monthFilter: document.getElementById("monthFilter"),
+    allMonthsBtn: document.getElementById("allMonthsBtn"),
+    themeToggle: document.getElementById("themeToggle"),
+    themeIcon: document.getElementById("themeIcon"),
+
+    balanceScopeBadge: document.getElementById("balanceScopeBadge"),
+    totalBalance: document.getElementById("totalBalance"),
+    totalIncome: document.getElementById("totalIncome"),
+    totalExpense: document.getElementById("totalExpense"),
+    incomeCount: document.getElementById("incomeCount"),
+    expenseCount: document.getElementById("expenseCount"),
+    budgetRemaining: document.getElementById("budgetRemaining"),
+    budgetProgress: document.getElementById("budgetProgress"),
+    budgetMeta: document.getElementById("budgetMeta"),
+    dailySafeMeta: document.getElementById("dailySafeMeta"),
+    editBudgetBtn: document.getElementById("editBudgetBtn"),
+
+    walletsGrid: document.getElementById("walletsGrid"),
+    quickTransferBtn: document.getElementById("quickTransferBtn"),
+
+    formTitle: document.getElementById("formTitle"),
+    cancelEditBtn: document.getElementById("cancelEditBtn"),
+    transactionForm: document.getElementById("transactionForm"),
+    editingId: document.getElementById("editingId"),
+    txAmount: document.getElementById("txAmount"),
+    standardFields: document.getElementById("standardFields"),
+    transferFields: document.getElementById("transferFields"),
+    txCategory: document.getElementById("txCategory"),
+    txMethod: document.getElementById("txMethod"),
+    txFromMethod: document.getElementById("txFromMethod"),
+    txToMethod: document.getElementById("txToMethod"),
+    txDate: document.getElementById("txDate"),
+    txNote: document.getElementById("txNote"),
+    submitBtn: document.getElementById("submitBtn"),
+
+    goalName: document.getElementById("goalName"),
+    goalSaved: document.getElementById("goalSaved"),
+    goalTarget: document.getElementById("goalTarget"),
+    goalPercent: document.getElementById("goalPercent"),
+    goalProgress: document.getElementById("goalProgress"),
+    editGoalBtn: document.getElementById("editGoalBtn"),
+    customSaveBtn: document.getElementById("customSaveBtn"),
+
+    debtSummary: document.getElementById("debtSummary"),
+    debtList: document.getElementById("debtList"),
+    addDebtBtn: document.getElementById("addDebtBtn"),
+
+    exportCsvBtn: document.getElementById("exportCsvBtn"),
+    exportJsonBtn: document.getElementById("exportJsonBtn"),
+    importJsonInput: document.getElementById("importJsonInput"),
+    seedDemoBtn: document.getElementById("seedDemoBtn"),
+    clearAllBtn: document.getElementById("clearAllBtn"),
+
+    cashflowChart: document.getElementById("cashflowChart"),
+    categoryChart: document.getElementById("categoryChart"),
+    donutScopeLabel: document.getElementById("donutScopeLabel"),
+
+    historySummary: document.getElementById("historySummary"),
+    searchInput: document.getElementById("searchInput"),
+    typeFilter: document.getElementById("typeFilter"),
+    categoryFilter: document.getElementById("categoryFilter"),
+    transactionList: document.getElementById("transactionList"),
+
+    appModal: document.getElementById("appModal"),
+    modalTitle: document.getElementById("modalTitle"),
+    modalBody: document.getElementById("modalBody"),
+    modalForm: document.getElementById("modalForm"),
+    modalCloseBtn: document.getElementById("modalCloseBtn"),
+    modalCancelBtn: document.getElementById("modalCancelBtn"),
+
+    toast: document.getElementById("toast"),
+  };
+
+  let state = loadState();
+  let activeModalHandler = null;
+  let toastTimer = null;
+
+  // Date & Format Helpers
+  function getTodayISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function getCurrentMonthISO() {
+    return getTodayISO().slice(0, 7);
+  }
+
+  function getPrevMonthISO(monthIso) {
+    const [y, m] = monthIso.split("-").map(Number);
+    const d = new Date(y, m - 2, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function formatRupiah(amount) {
+    const sign = amount < 0 ? "-" : "";
+    const abs = Math.abs(Math.round(amount));
+    return `${sign}Rp ${abs.toLocaleString("id-ID")}`;
+  }
+
+  function formatCompactRp(amount) {
+    const abs = Math.abs(amount);
+    if (abs >= 1_000_000) {
+      return `${(abs / 1_000_000).toFixed(1).replace(/\.0$/, "")}jt`;
+    }
+    if (abs >= 1_000) {
+      return `${Math.round(abs / 1_000)}rb`;
+    }
+    return `${abs}`;
+  }
+
+  function formatDisplayDate(isoDate) {
+    if (!isoDate) return "";
+    const [y, m, d] = isoDate.split("-").map(Number);
+    const date = new Date(y, m - 1, d);
+    return date.toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
+  function formatMonthLabel(monthIso) {
+    if (!monthIso) return "Semua Waktu";
+    const [y, m] = monthIso.split("-").map(Number);
+    const date = new Date(y, m - 1, 1);
+    return date.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function generateId(prefix = "tx") {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  // Persistence & Legacy Migration
+  function normalizeState(parsed) {
+    return {
+      transactions: Array.isArray(parsed?.transactions) ? parsed.transactions : [],
+      debts: Array.isArray(parsed?.debts) ? parsed.debts : [],
+      monthlyBudget:
+        Number(parsed?.monthlyBudget) > 0
+          ? Number(parsed.monthlyBudget)
+          : DEFAULT_STATE.monthlyBudget,
+      goal: {
+        name: parsed?.goal?.name || DEFAULT_STATE.goal.name,
+        target:
+          Number(parsed?.goal?.target) > 0
+            ? Number(parsed.goal.target)
+            : DEFAULT_STATE.goal.target,
+        saved: Math.max(0, Number(parsed?.goal?.saved) || 0),
+      },
+      theme: parsed?.theme === "dark" ? "dark" : "light",
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw =
+        localStorage.getItem(STORAGE_KEY) ||
+        localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (!raw) return structuredClone(DEFAULT_STATE);
+      return normalizeState(JSON.parse(raw));
+    } catch {
+      return structuredClone(DEFAULT_STATE);
+    }
+  }
+
+  function saveState() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+
+  // Toast
+  function showToast(message) {
+    el.toast.textContent = message;
+    el.toast.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.toast.classList.add("hidden");
+    }, 2600);
+  }
+
+  // Theme
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    el.themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
+  }
+
+  // Type Switch & Category Select Synchronization
+  function getSelectedTxType() {
+    const checked = document.querySelector('input[name="txType"]:checked');
+    return checked ? checked.value : "expense";
+  }
+
+  function setSelectedTxType(type) {
+    const target = document.querySelector(`input[name="txType"][value="${type}"]`);
+    if (target) target.checked = true;
+  }
+
+  function populateTxCategoryOptions(type, selectedValue) {
+    const list = CATEGORIES[type] || CATEGORIES.expense;
+    el.txCategory.innerHTML = list
+      .map((cat) => `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`)
+      .join("");
+    if (selectedValue && list.includes(selectedValue)) {
+      el.txCategory.value = selectedValue;
+    }
+  }
+
+  function syncTypeFields(type, selectedCategory) {
+    if (type === "transfer") {
+      el.standardFields.classList.add("hidden");
+      el.transferFields.classList.remove("hidden");
+    } else {
+      el.standardFields.classList.remove("hidden");
+      el.transferFields.classList.add("hidden");
+      populateTxCategoryOptions(type, selectedCategory);
+    }
+  }
+
+  function populateCategoryFilter() {
+    const current = el.categoryFilter.value;
+    const allCats = Array.from(new Set([...CATEGORIES.expense, ...CATEGORIES.income]));
+    el.categoryFilter.innerHTML = [
+      '<option value="all">Semua Kategori</option>',
+      ...allCats.map(
+        (cat) => `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`
+      ),
+    ].join("");
+    if (allCats.includes(current)) {
+      el.categoryFilter.value = current;
+    }
+  }
+
+  // Filtering
+  function getMonthScopedTransactions() {
+    const month = el.monthFilter.value;
+    if (!month) return state.transactions;
+    return state.transactions.filter((tx) => tx.date && tx.date.startsWith(month));
+  }
+
+  function getFilteredTransactions() {
+    const scoped = getMonthScopedTransactions();
+    const q = el.searchInput.value.trim().toLowerCase();
+    const type = el.typeFilter.value;
+    const cat = el.categoryFilter.value;
+
+    return scoped
+      .filter((tx) => {
+        if (type !== "all" && tx.type !== type) return false;
+        if (cat !== "all" && tx.category !== cat) return false;
+        if (q) {
+          const hay = `${tx.note || ""} ${tx.category || ""} ${tx.method || ""} ${
+            tx.fromMethod || ""
+          } ${tx.toMethod || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+  }
+
+  // Renderers
+  function renderSummary() {
+    const scoped = getMonthScopedTransactions();
+    const selectedMonth = el.monthFilter.value;
+    const scopeLabel = formatMonthLabel(selectedMonth);
+
+    let income = 0;
+    let expense = 0;
+    let incCount = 0;
+    let expCount = 0;
+
+    for (const tx of scoped) {
+      if (tx.type === "income") {
+        income += tx.amount;
+        incCount += 1;
+      } else if (tx.type === "expense") {
+        expense += tx.amount;
+        expCount += 1;
+      }
+    }
+
+    const balance = income - expense;
+    el.balanceScopeBadge.textContent = scopeLabel;
+    el.totalBalance.textContent = formatRupiah(balance);
+    el.totalBalance.className = `card-value ${
+      balance < 0 ? "text-expense" : balance > 0 ? "text-income" : ""
+    }`;
+
+    el.totalIncome.textContent = formatRupiah(income);
+    el.incomeCount.textContent = `${incCount} transaksi`;
+
+    el.totalExpense.textContent = formatRupiah(expense);
+
+    let compareText = "";
+    if (selectedMonth) {
+      const prevMonth = getPrevMonthISO(selectedMonth);
+      const prevExpense = state.transactions
+        .filter((tx) => tx.type === "expense" && tx.date?.startsWith(prevMonth))
+        .reduce((sum, tx) => sum + tx.amount, 0);
+      if (prevExpense > 0) {
+        const diffPct = Math.round(((expense - prevExpense) / prevExpense) * 100);
+        if (diffPct > 0) compareText = ` • +${diffPct}% vs bln lalu`;
+        else if (diffPct < 0) compareText = ` • ${Math.abs(diffPct)}% lebih hemat`;
+        else compareText = " • Sama dgn bln lalu";
+      }
+    }
+    el.expenseCount.textContent = `${expCount} transaksi${compareText}`;
+
+    // Budget & Safe Daily Spend
+    const budgetMonth = selectedMonth || getCurrentMonthISO();
+    const monthExpense = state.transactions
+      .filter((tx) => tx.type === "expense" && tx.date?.startsWith(budgetMonth))
+      .reduce((sum, tx) => sum + tx.amount, 0);
+
+    const remaining = state.monthlyBudget - monthExpense;
+    const pct = Math.min(100, Math.round((monthExpense / state.monthlyBudget) * 100));
+
+    el.budgetRemaining.textContent = formatRupiah(remaining);
+    el.budgetRemaining.className = `card-value ${remaining < 0 ? "text-expense" : ""}`;
+    el.budgetProgress.style.width = `${pct}%`;
+    el.budgetProgress.classList.remove("warn", "danger");
+    if (pct >= 100) {
+      el.budgetProgress.classList.add("danger");
+    } else if (pct >= 75) {
+      el.budgetProgress.classList.add("warn");
+    }
+    el.budgetMeta.textContent = `${formatMonthLabel(budgetMonth)} • Terpakai ${pct}% dari ${formatRupiah(
+      state.monthlyBudget
+    )}`;
+
+    // Safe Daily Spend calculation
+    const [by, bm] = budgetMonth.split("-").map(Number);
+    const daysInMonth = new Date(by, bm, 0).getDate();
+    const currentMonth = getCurrentMonthISO();
+
+    if (remaining <= 0) {
+      el.dailySafeMeta.textContent = "Budget bulan ini sudah habis / melebihi batas";
+    } else if (budgetMonth === currentMonth) {
+      const todayDay = new Date().getDate();
+      const daysLeft = Math.max(1, daysInMonth - todayDay + 1);
+      const dailySafe = Math.floor(remaining / daysLeft);
+      el.dailySafeMeta.textContent = `Jatah aman: ${formatRupiah(dailySafe)} / hari (${daysLeft} hari tersisa)`;
+    } else if (budgetMonth < currentMonth) {
+      el.dailySafeMeta.textContent = "Periode bulan sudah berakhir";
+    } else {
+      const dailySafe = Math.floor(remaining / daysInMonth);
+      el.dailySafeMeta.textContent = `Rata-rata budget: ${formatRupiah(dailySafe)} / hari`;
+    }
+  }
+
+  function renderWallets() {
+    const balances = new Map(WALLETS.map((w) => [w, 0]));
+    for (const tx of state.transactions) {
+      if (tx.type === "income") {
+        const w = balances.has(tx.method) ? tx.method : WALLETS[0];
+        balances.set(w, balances.get(w) + tx.amount);
+      } else if (tx.type === "expense") {
+        const w = balances.has(tx.method) ? tx.method : WALLETS[0];
+        balances.set(w, balances.get(w) - tx.amount);
+      } else if (tx.type === "transfer") {
+        if (balances.has(tx.fromMethod)) {
+          balances.set(tx.fromMethod, balances.get(tx.fromMethod) - tx.amount);
+        }
+        if (balances.has(tx.toMethod)) {
+          balances.set(tx.toMethod, balances.get(tx.toMethod) + tx.amount);
+        }
+      }
+    }
+
+    el.walletsGrid.innerHTML = WALLETS.map((w) => {
+      const val = balances.get(w) || 0;
+      const cls = val < 0 ? "text-expense" : val > 0 ? "text-income" : "";
+      return `
+        <div class="wallet-card">
+          <span class="wallet-name">${escapeHtml(w)}</span>
+          <span class="wallet-balance ${cls}">${formatRupiah(val)}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function renderGoal() {
+    const { name, target, saved } = state.goal;
+    const pct = Math.min(100, Math.round((saved / Math.max(1, target)) * 100));
+    el.goalName.textContent = name;
+    el.goalSaved.textContent = formatRupiah(saved);
+    el.goalTarget.textContent = formatRupiah(target);
+    el.goalPercent.textContent = `${pct}%`;
+    el.goalProgress.style.width = `${pct}%`;
+  }
+
+  function renderDebts() {
+    const openReceivables = state.debts
+      .filter((d) => !d.settled && d.kind === "receivable")
+      .reduce((s, d) => s + d.amount, 0);
+    const openDebts = state.debts
+      .filter((d) => !d.settled && d.kind === "debt")
+      .reduce((s, d) => s + d.amount, 0);
+
+    if (state.debts.length === 0) {
+      el.debtSummary.textContent = "Belum ada catatan talangan/pinjaman";
+      el.debtList.innerHTML = `<div class="empty-state" style="padding:1rem;">Kosong — klik <strong>+ Catat</strong> untuk catat patungan atau pinjaman.</div>`;
+      return;
+    }
+
+    el.debtSummary.textContent = `Piutang: ${formatRupiah(openReceivables)} • Hutang: ${formatRupiah(openDebts)}`;
+
+    const sorted = state.debts
+      .slice()
+      .sort((a, b) => Number(a.settled) - Number(b.settled) || (b.createdAt || 0) - (a.createdAt || 0));
+
+    el.debtList.innerHTML = sorted
+      .map((item) => {
+        const isReceivable = item.kind === "receivable";
+        const label = isReceivable ? "Piutang" : "Hutang";
+        const cls = isReceivable ? "text-income" : "text-expense";
+        return `
+          <div class="debt-item ${item.settled ? "settled" : ""}" data-id="${escapeHtml(item.id)}">
+            <div class="debt-info">
+              <div class="debt-title">${escapeHtml(item.person)}</div>
+              <div class="debt-meta">${label}${item.note ? ` • ${escapeHtml(item.note)}` : ""}</div>
+            </div>
+            <div class="debt-right">
+              <span class="debt-amount ${cls}">${formatRupiah(item.amount)}</span>
+              <button type="button" class="tx-action-btn toggle-debt" title="${
+                item.settled ? "Buka lagi" : "Tandai lunas"
+              }" aria-label="Ubah status lunas">${item.settled ? "↺" : "✓"}</button>
+              <button type="button" class="tx-action-btn delete delete-debt" title="Hapus" aria-label="Hapus catatan">🗑</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderCashflowChart() {
+    const todayIso = getTodayISO();
+    const selectedMonth = el.monthFilter.value;
+    let anchorDate = new Date();
+
+    if (selectedMonth && selectedMonth !== todayIso.slice(0, 7)) {
+      const [y, m] = selectedMonth.split("-").map(Number);
+      anchorDate = new Date(y, m, 0);
+    }
+
+    const days = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(anchorDate);
+      d.setDate(anchorDate.getDate() - i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+        2,
+        "0"
+      )}-${String(d.getDate()).padStart(2, "0")}`;
+      const label = d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+      days.push({ iso, label, income: 0, expense: 0 });
+    }
+
+    const dayMap = new Map(days.map((d) => [d.iso, d]));
+    for (const tx of state.transactions) {
+      const bucket = dayMap.get(tx.date);
+      if (bucket) {
+        if (tx.type === "income") bucket.income += tx.amount;
+        else if (tx.type === "expense") bucket.expense += tx.amount;
+      }
+    }
+
+    const maxVal = Math.max(
+      10000,
+      ...days.flatMap((d) => [d.income, d.expense])
+    );
+
+    const width = 460;
+    const height = 185;
+    const padTop = 18;
+    const padBottom = 28;
+    const chartH = height - padTop - padBottom;
+    const colW = width / days.length;
+
+    const barsSvg = days
+      .map((d, idx) => {
+        const cx = idx * colW + colW / 2;
+        const barW = 14;
+        const incH = Math.round((d.income / maxVal) * chartH);
+        const expH = Math.round((d.expense / maxVal) * chartH);
+        const baseY = height - padBottom;
+
+        return `
+          <g>
+            <rect x="${cx - barW - 2}" y="${baseY - incH}" width="${barW}" height="${Math.max(
+          incH,
+          d.income > 0 ? 3 : 0
+        )}" rx="4" fill="var(--income)">
+              <title>${d.label} Masuk: ${formatRupiah(d.income)}</title>
+            </rect>
+            <rect x="${cx + 2}" y="${baseY - expH}" width="${barW}" height="${Math.max(
+          expH,
+          d.expense > 0 ? 3 : 0
+        )}" rx="4" fill="var(--expense)">
+              <title>${d.label} Keluar: ${formatRupiah(d.expense)}</title>
+            </rect>
+            <text x="${cx}" y="${height - 8}" text-anchor="middle" font-size="10" fill="var(--text-muted)">
+              ${escapeHtml(d.label)}
+            </text>
+          </g>
+        `;
+      })
+      .join("");
+
+    el.cashflowChart.innerHTML = `
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Grafik arus kas 7 hari">
+        <line x1="0" y1="${height - padBottom}" x2="${width}" y2="${height - padBottom}" stroke="var(--border)" stroke-width="1" />
+        <text x="2" y="12" font-size="10" fill="var(--text-muted)">Maks ${formatCompactRp(maxVal)}</text>
+        ${barsSvg}
+      </svg>
+    `;
+  }
+
+  function renderCategoryChart() {
+    const scoped = getMonthScopedTransactions().filter((tx) => tx.type === "expense");
+    el.donutScopeLabel.textContent = formatMonthLabel(el.monthFilter.value);
+
+    if (scoped.length === 0) {
+      el.categoryChart.innerHTML = `<div class="empty-state" style="width:100%">Belum ada pengeluaran pada periode ini.</div>`;
+      return;
+    }
+
+    const totals = new Map();
+    let grandTotal = 0;
+    for (const tx of scoped) {
+      totals.set(tx.category, (totals.get(tx.category) || 0) + tx.amount);
+      grandTotal += tx.amount;
+    }
+
+    const sorted = Array.from(totals.entries()).sort((a, b) => b[1] - a[1]);
+    const top = sorted.slice(0, 5);
+    const restTotal = sorted.slice(5).reduce((sum, [, val]) => sum + val, 0);
+    if (restTotal > 0) {
+      top.push(["Lainnya", restTotal]);
+    }
+
+    const radius = 52;
+    const circumference = 2 * Math.PI * radius;
+    let offset = 0;
+
+    const segments = top
+      .map(([cat, val], i) => {
+        const frac = val / grandTotal;
+        const dash = frac * circumference;
+        const color = DONUT_COLORS[i % DONUT_COLORS.length];
+        const seg = `
+          <circle
+            cx="72"
+            cy="72"
+            r="${radius}"
+            fill="none"
+            stroke="${color}"
+            stroke-width="20"
+            stroke-dasharray="${dash} ${circumference - dash}"
+            stroke-dashoffset="${-offset}"
+            transform="rotate(-90 72 72)"
+          >
+            <title>${escapeHtml(cat)}: ${formatRupiah(val)} (${Math.round(frac * 100)}%)</title>
+          </circle>
+        `;
+        offset += dash;
+        return seg;
+      })
+      .join("");
+
+    const legendRows = top
+      .map(([cat, val], i) => {
+        const pct = Math.round((val / grandTotal) * 100);
+        const color = DONUT_COLORS[i % DONUT_COLORS.length];
+        return `
+          <div class="donut-legend-row">
+            <div class="donut-legend-label">
+              <i class="dot" style="background:${color}"></i>
+              <span title="${escapeHtml(cat)}">${escapeHtml(cat)}</span>
+            </div>
+            <strong>${pct}%</strong>
+          </div>
+        `;
+      })
+      .join("");
+
+    el.categoryChart.innerHTML = `
+      <div class="donut-svg-wrap">
+        <svg viewBox="0 0 144 144" role="img" aria-label="Proporsi pengeluaran">
+          <circle cx="72" cy="72" r="${radius}" fill="none" stroke="var(--surface-soft)" stroke-width="20" />
+          ${segments}
+        </svg>
+        <div class="donut-center">
+          <span>Total Keluar</span>
+          <strong>${formatCompactRp(grandTotal)}</strong>
+        </div>
+      </div>
+      <div class="donut-legend">${legendRows}</div>
+    `;
+  }
+
+  function renderTransactionList() {
+    const items = getFilteredTransactions();
+    el.historySummary.textContent = `Menampilkan ${items.length} transaksi`;
+
+    if (items.length === 0) {
+      el.transactionList.innerHTML = `
+        <div class="empty-state">
+          Belum ada catatan transaksi yang cocok. Catat uang masuk/keluarmu di sebelah kiri, atau klik <strong>Isi Contoh Data</strong>!
+        </div>
+      `;
+      return;
+    }
+
+    el.transactionList.innerHTML = items
+      .map((tx) => {
+        const isIncome = tx.type === "income";
+        const isTransfer = tx.type === "transfer";
+        const iconChar = isTransfer ? "⇄" : isIncome ? "↓" : "↑";
+        const sign = isTransfer ? "" : isIncome ? "+" : "-";
+        const amountCls = isTransfer ? "" : isIncome ? "text-income" : "text-expense";
+        const title = isTransfer
+          ? tx.note || `${tx.fromMethod} → ${tx.toMethod}`
+          : tx.note || tx.category;
+        const metaFirst = isTransfer
+          ? `${tx.fromMethod} → ${tx.toMethod}`
+          : `${tx.category} • ${tx.method || "Tunai"}`;
+
+        return `
+          <article class="tx-item" data-id="${escapeHtml(tx.id)}">
+            <div class="tx-left">
+              <div class="tx-icon ${escapeHtml(tx.type)}" aria-hidden="true">
+                ${iconChar}
+              </div>
+              <div class="tx-info">
+                <div class="tx-title">${escapeHtml(title)}</div>
+                <div class="tx-meta">
+                  <span>${escapeHtml(metaFirst)}</span>
+                  <span>•</span>
+                  <span>${escapeHtml(formatDisplayDate(tx.date))}</span>
+                </div>
+              </div>
+            </div>
+            <div class="tx-right">
+              <div class="tx-amount ${amountCls}">
+                ${sign ? `${sign} ` : ""}${formatRupiah(tx.amount)}
+              </div>
+              <div class="tx-actions">
+                <button type="button" class="tx-action-btn edit" title="Edit" aria-label="Edit transaksi">✎</button>
+                <button type="button" class="tx-action-btn delete" title="Hapus" aria-label="Hapus transaksi">🗑</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function renderAll() {
+    renderSummary();
+    renderWallets();
+    renderGoal();
+    renderDebts();
+    renderCashflowChart();
+    renderCategoryChart();
+    renderTransactionList();
+  }
+
+  // Form Actions
+  function resetForm() {
+    el.editingId.value = "";
+    el.formTitle.textContent = "Catat Transaksi";
+    el.submitBtn.textContent = "Simpan Transaksi";
+    el.cancelEditBtn.classList.add("hidden");
+    el.txAmount.value = "";
+    el.txNote.value = "";
+    el.txDate.value = getTodayISO();
+    setSelectedTxType("expense");
+    syncTypeFields("expense");
+  }
+
+  function startEditTransaction(id) {
+    const tx = state.transactions.find((item) => item.id === id);
+    if (!tx) return;
+
+    el.editingId.value = tx.id;
+    el.formTitle.textContent = "Edit Transaksi";
+    el.submitBtn.textContent = "Update Transaksi";
+    el.cancelEditBtn.classList.remove("hidden");
+
+    setSelectedTxType(tx.type);
+    syncTypeFields(tx.type, tx.category);
+
+    el.txAmount.value = tx.amount;
+    if (tx.type === "transfer") {
+      el.txFromMethod.value = tx.fromMethod || "Transfer Bank";
+      el.txToMethod.value = tx.toMethod || "QRIS / E-Wallet";
+    } else {
+      el.txMethod.value = tx.method || "Tunai";
+    }
+    el.txDate.value = tx.date;
+    el.txNote.value = tx.note || "";
+    el.txAmount.focus();
+  }
+
+  function deleteTransaction(id) {
+    const idx = state.transactions.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    state.transactions.splice(idx, 1);
+    if (el.editingId.value === id) resetForm();
+    saveState();
+    renderAll();
+    showToast("Transaksi dihapus.");
+  }
+
+  // Modal Helper
+  function openModal(title, bodyHtml, onSubmit) {
+    el.modalTitle.textContent = title;
+    el.modalBody.innerHTML = bodyHtml;
+    activeModalHandler = onSubmit;
+    el.appModal.showModal();
+  }
+
+  function closeModal() {
+    activeModalHandler = null;
+    el.appModal.close();
+  }
+
+  // Export / Import / Demo
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportCsv() {
+    if (state.transactions.length === 0) {
+      showToast("Belum ada data untuk diexport.");
+      return;
+    }
+    const header = ["Tanggal", "Jenis", "Kategori", "Dompet", "Nominal", "Catatan"];
+    const rows = state.transactions
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((tx) => {
+        const typeLabel =
+          tx.type === "transfer"
+            ? "Pindah Saldo"
+            : tx.type === "income"
+            ? "Uang Masuk"
+            : "Uang Keluar";
+        const catLabel = tx.type === "transfer" ? "Pindah Saldo" : tx.category;
+        const walletLabel =
+          tx.type === "transfer"
+            ? `${tx.fromMethod} -> ${tx.toMethod}`
+            : tx.method || "Tunai";
+        return [tx.date, typeLabel, catLabel, walletLabel, tx.amount, tx.note || ""];
+      });
+    const csvEscape = (v) => `"${String(v).replace(/"/g, '""')}"`;
+    const csv =
+      "\uFEFF" +
+      [header, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n");
+    downloadFile(`dompetku-${getTodayISO()}.csv`, csv, "text/csv;charset=utf-8");
+    showToast("CSV berhasil didownload.");
+  }
+
+  function exportJson() {
+    downloadFile(
+      `dompetku-backup-${getTodayISO()}.json`,
+      JSON.stringify(state, null, 2),
+      "application/json"
+    );
+    showToast("Backup JSON berhasil didownload.");
+  }
+
+  function seedDemoData() {
+    const today = new Date();
+    const dayIso = (offset) => {
+      const d = new Date(today);
+      d.setDate(today.getDate() - offset);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate()
+      ).padStart(2, "0")}`;
+    };
+
+    const samples = [
+      {
+        id: generateId(),
+        type: "income",
+        amount: 650000,
+        category: "Gaji / Honor",
+        method: "Transfer Bank",
+        date: dayIso(6),
+        note: "Uang bulanan / honor masuk",
+        createdAt: Date.now() - 7000,
+      },
+      {
+        id: generateId(),
+        type: "transfer",
+        amount: 150000,
+        fromMethod: "Transfer Bank",
+        toMethod: "QRIS / E-Wallet",
+        date: dayIso(5),
+        note: "Top-up saldo e-wallet buat jajan",
+        createdAt: Date.now() - 6000,
+      },
+      {
+        id: generateId(),
+        type: "transfer",
+        amount: 100000,
+        fromMethod: "Transfer Bank",
+        toMethod: "Tunai",
+        date: dayIso(4),
+        note: "Tarik tunai ATM",
+        createdAt: Date.now() - 5000,
+      },
+      {
+        id: generateId(),
+        type: "expense",
+        amount: 22000,
+        category: "Makan & Minum",
+        method: "QRIS / E-Wallet",
+        date: dayIso(3),
+        note: "Makan siang & es teh",
+        createdAt: Date.now() - 4000,
+      },
+      {
+        id: generateId(),
+        type: "expense",
+        amount: 25000,
+        category: "Transportasi",
+        method: "Tunai",
+        date: dayIso(2),
+        note: "Isi bensin full",
+        createdAt: Date.now() - 3000,
+      },
+      {
+        id: generateId(),
+        type: "expense",
+        amount: 15000,
+        category: "Kerja / PKL / Kuliah",
+        method: "Tunai",
+        date: dayIso(1),
+        note: "Print dokumen & alat tulis",
+        createdAt: Date.now() - 2000,
+      },
+      {
+        id: generateId(),
+        type: "expense",
+        amount: 18000,
+        category: "Hiburan & Nongkrong",
+        method: "QRIS / E-Wallet",
+        date: dayIso(0),
+        note: "Ngopi sore",
+        createdAt: Date.now() - 1000,
+      },
+    ];
+
+    state.transactions = [...samples, ...state.transactions];
+    if (state.debts.length === 0) {
+      state.debts.push(
+        {
+          id: generateId("debt"),
+          kind: "receivable",
+          person: "Rizky (Patungan Makan)",
+          amount: 25000,
+          note: "Talangin bakso kemarin",
+          settled: false,
+          createdAt: Date.now() - 2000,
+        },
+        {
+          id: generateId("debt"),
+          kind: "debt",
+          person: "Dina",
+          amount: 15000,
+          note: "Bayar parkir & fotokopi",
+          settled: false,
+          createdAt: Date.now() - 1000,
+        }
+      );
+    }
+    if (state.goal.saved === 0) state.goal.saved = 100000;
+    el.monthFilter.value = getCurrentMonthISO();
+    saveState();
+    renderAll();
+    showToast("Contoh data harian ditambahkan.");
+  }
+
+  // Event Wiring
+  function bindEvents() {
+    el.themeToggle.addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      applyTheme(state.theme);
+      saveState();
+    });
+
+    el.monthFilter.addEventListener("change", renderAll);
+    el.allMonthsBtn.addEventListener("click", () => {
+      el.monthFilter.value = "";
+      renderAll();
+    });
+
+    el.quickTransferBtn.addEventListener("click", () => {
+      setSelectedTxType("transfer");
+      syncTypeFields("transfer");
+      el.txAmount.focus();
+    });
+
+    document.querySelectorAll('input[name="txType"]').forEach((radio) => {
+      radio.addEventListener("change", () => {
+        syncTypeFields(getSelectedTxType());
+      });
+    });
+
+    document.querySelectorAll(".quick-amounts .chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const add = Number(btn.dataset.add) || 0;
+        const curr = Number(el.txAmount.value) || 0;
+        el.txAmount.value = curr + add;
+      });
+    });
+
+    el.cancelEditBtn.addEventListener("click", resetForm);
+
+    el.transactionForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const type = getSelectedTxType();
+      const amount = Number(el.txAmount.value);
+      const date = el.txDate.value;
+      const note = el.txNote.value.trim();
+
+      if (!amount || amount <= 0) {
+        showToast("Nominal harus lebih dari Rp 0.");
+        el.txAmount.focus();
+        return;
+      }
+      if (!date) {
+        showToast("Tanggal wajib diisi.");
+        el.txDate.focus();
+        return;
+      }
+
+      let payload;
+      if (type === "transfer") {
+        const fromMethod = el.txFromMethod.value;
+        const toMethod = el.txToMethod.value;
+        if (fromMethod === toMethod) {
+          showToast("Dompet asal dan tujuan tidak boleh sama.");
+          return;
+        }
+        payload = { type, amount, fromMethod, toMethod, date, note };
+      } else {
+        payload = {
+          type,
+          amount,
+          category: el.txCategory.value,
+          method: el.txMethod.value,
+          date,
+          note,
+        };
+      }
+
+      const editId = el.editingId.value;
+      if (editId) {
+        const idx = state.transactions.findIndex((tx) => tx.id === editId);
+        if (idx !== -1) {
+          state.transactions[idx] = {
+            ...state.transactions[idx],
+            ...payload,
+          };
+          showToast("Transaksi berhasil diperbarui.");
+        }
+      } else {
+        state.transactions.push({
+          id: generateId(),
+          ...payload,
+          createdAt: Date.now(),
+        });
+        showToast("Transaksi berhasil dicatat!");
+      }
+
+      if (el.monthFilter.value && !date.startsWith(el.monthFilter.value)) {
+        el.monthFilter.value = date.slice(0, 7);
+      }
+
+      saveState();
+      resetForm();
+      renderAll();
+    });
+
+    el.transactionList.addEventListener("click", (e) => {
+      const card = e.target.closest(".tx-item");
+      if (!card) return;
+      const id = card.dataset.id;
+      if (e.target.closest(".edit")) {
+        startEditTransaction(id);
+      } else if (e.target.closest(".delete")) {
+        deleteTransaction(id);
+      }
+    });
+
+    el.searchInput.addEventListener("input", renderTransactionList);
+    el.typeFilter.addEventListener("change", renderTransactionList);
+    el.categoryFilter.addEventListener("change", renderTransactionList);
+
+    // Budget Modal
+    el.editBudgetBtn.addEventListener("click", () => {
+      openModal(
+        "Atur Budget Bulanan",
+        `
+          <div class="form-group">
+            <label for="modalBudgetInput">Batas Pengeluaran per Bulan (Rp)</label>
+            <input type="number" id="modalBudgetInput" min="10000" step="10000" value="${state.monthlyBudget}" required />
+          </div>
+        `,
+        () => {
+          const val = Number(document.getElementById("modalBudgetInput").value);
+          if (!val || val <= 0) return false;
+          state.monthlyBudget = val;
+          saveState();
+          renderSummary();
+          showToast("Budget bulanan diperbarui.");
+          return true;
+        }
+      );
+    });
+
+    // Goal Modal & Quick Save
+    el.editGoalBtn.addEventListener("click", () => {
+      openModal(
+        "Atur Target Tabungan",
+        `
+          <div class="form-group">
+            <label for="modalGoalName">Nama Target</label>
+            <input type="text" id="modalGoalName" maxlength="50" value="${escapeHtml(
+              state.goal.name
+            )}" required />
+          </div>
+          <div class="form-group">
+            <label for="modalGoalTarget">Target Nominal (Rp)</label>
+            <input type="number" id="modalGoalTarget" min="10000" step="10000" value="${
+              state.goal.target
+            }" required />
+          </div>
+          <div class="form-group">
+            <label for="modalGoalSaved">Sudah Terkumpul (Rp)</label>
+            <input type="number" id="modalGoalSaved" min="0" step="5000" value="${
+              state.goal.saved
+            }" required />
+          </div>
+        `,
+        () => {
+          const name = document.getElementById("modalGoalName").value.trim();
+          const target = Number(document.getElementById("modalGoalTarget").value);
+          const saved = Math.max(
+            0,
+            Number(document.getElementById("modalGoalSaved").value) || 0
+          );
+          if (!name || !target || target <= 0) return false;
+          state.goal = { name, target, saved };
+          saveState();
+          renderGoal();
+          showToast("Target tabungan disimpan.");
+          return true;
+        }
+      );
+    });
+
+    document.querySelectorAll(".goal-actions .chip[data-save]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const add = Number(btn.dataset.save) || 0;
+        state.goal.saved += add;
+        saveState();
+        renderGoal();
+        showToast(`+${formatRupiah(add)} masuk ke target tabungan!`);
+      });
+    });
+
+    el.customSaveBtn.addEventListener("click", () => {
+      openModal(
+        "Tambah Setoran Tabungan",
+        `
+          <div class="form-group">
+            <label for="modalCustomSave">Nominal Setoran (Rp)</label>
+            <input type="number" id="modalCustomSave" min="1000" step="1000" placeholder="20000" required />
+          </div>
+        `,
+        () => {
+          const val = Number(document.getElementById("modalCustomSave").value);
+          if (!val || val <= 0) return false;
+          state.goal.saved += val;
+          saveState();
+          renderGoal();
+          showToast(`+${formatRupiah(val)} masuk ke target tabungan!`);
+          return true;
+        }
+      );
+    });
+
+    // Debts & Receivables
+    el.addDebtBtn.addEventListener("click", () => {
+      openModal(
+        "Catat Hutang / Piutang",
+        `
+          <div class="form-group">
+            <label for="modalDebtKind">Jenis</label>
+            <select id="modalDebtKind">
+              <option value="receivable">Piutang (Orang pinjam / saya nalangin)</option>
+              <option value="debt">Hutang (Saya pinjam ke orang)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="modalDebtPerson">Nama Orang</label>
+            <input type="text" id="modalDebtPerson" maxlength="40" placeholder="cth: Budi" required />
+          </div>
+          <div class="form-group">
+            <label for="modalDebtAmount">Nominal (Rp)</label>
+            <input type="number" id="modalDebtAmount" min="500" step="500" placeholder="25000" required />
+          </div>
+          <div class="form-group">
+            <label for="modalDebtNote">Keterangan (opsional)</label>
+            <input type="text" id="modalDebtNote" maxlength="60" placeholder="cth: Patungan makan siang" />
+          </div>
+        `,
+        () => {
+          const kind = document.getElementById("modalDebtKind").value;
+          const person = document.getElementById("modalDebtPerson").value.trim();
+          const amount = Number(document.getElementById("modalDebtAmount").value);
+          const note = document.getElementById("modalDebtNote").value.trim();
+          if (!person || !amount || amount <= 0) return false;
+          state.debts.push({
+            id: generateId("debt"),
+            kind: kind === "debt" ? "debt" : "receivable",
+            person,
+            amount,
+            note,
+            settled: false,
+            createdAt: Date.now(),
+          });
+          saveState();
+          renderDebts();
+          showToast("Catatan hutang/piutang disimpan.");
+          return true;
+        }
+      );
+    });
+
+    el.debtList.addEventListener("click", (e) => {
+      const row = e.target.closest(".debt-item");
+      if (!row) return;
+      const id = row.dataset.id;
+      const idx = state.debts.findIndex((d) => d.id === id);
+      if (idx === -1) return;
+
+      if (e.target.closest(".toggle-debt")) {
+        state.debts[idx].settled = !state.debts[idx].settled;
+        saveState();
+        renderDebts();
+        showToast(
+          state.debts[idx].settled ? "Ditandai lunas!" : "Status dibuka kembali."
+        );
+      } else if (e.target.closest(".delete-debt")) {
+        state.debts.splice(idx, 1);
+        saveState();
+        renderDebts();
+        showToast("Catatan dihapus.");
+      }
+    });
+
+    // Modal Controls
+    el.modalForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (activeModalHandler && activeModalHandler()) {
+        closeModal();
+      } else {
+        showToast("Periksa kembali input yang diisi.");
+      }
+    });
+    el.modalCloseBtn.addEventListener("click", closeModal);
+    el.modalCancelBtn.addEventListener("click", closeModal);
+
+    // Backup & Data
+    el.exportCsvBtn.addEventListener("click", exportCsv);
+    el.exportJsonBtn.addEventListener("click", exportJson);
+
+    el.importJsonInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const imported = JSON.parse(String(reader.result));
+          if (!Array.isArray(imported.transactions)) {
+            throw new Error("Format tidak valid");
+          }
+          state = normalizeState(imported);
+          applyTheme(state.theme);
+          saveState();
+          renderAll();
+          showToast("Data backup berhasil dipulihkan!");
+        } catch {
+          showToast("File JSON tidak valid.");
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = "";
+    });
+
+    el.seedDemoBtn.addEventListener("click", seedDemoData);
+
+    el.clearAllBtn.addEventListener("click", () => {
+      if (!confirm("Yakin ingin menghapus seluruh catatan dan reset data?")) {
+        return;
+      }
+      state = {
+        ...structuredClone(DEFAULT_STATE),
+        theme: state.theme,
+      };
+      saveState();
+      resetForm();
+      renderAll();
+      showToast("Semua data telah dihapus.");
+    });
+  }
+
+  // Initialize
+  function init() {
+    applyTheme(state.theme);
+    el.monthFilter.value = getCurrentMonthISO();
+    el.txDate.value = getTodayISO();
+    syncTypeFields("expense");
+    populateCategoryFilter();
+    bindEvents();
+    renderAll();
+
+    if (
+      typeof navigator !== "undefined" &&
+      "serviceWorker" in navigator &&
+      typeof location !== "undefined" &&
+      location.protocol.startsWith("http")
+    ) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  }
+
+  init();
+})();

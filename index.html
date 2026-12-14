@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="DompetKu" />
+  <title>DompetKu — Catatan Uang Masuk &amp; Keluar Harian</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+            <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+          </svg>
+        </div>
+        <div>
+          <h1>DompetKu</h1>
+          <p class="subtitle">Catatan Uang Masuk &amp; Keluar Harian</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="month-picker-wrap" for="monthFilter">
+          <span class="sr-only">Pilih Bulan</span>
+          <input type="month" id="monthFilter" title="Filter berdasarkan bulan" />
+        </label>
+        <button type="button" id="allMonthsBtn" class="btn btn-ghost btn-sm" title="Tampilkan semua bulan">
+          Semua Bulan
+        </button>
+        <button type="button" id="themeToggle" class="btn btn-icon" title="Ganti tema Terang/Gelap" aria-label="Ganti tema">
+          <span id="themeIcon">🌙</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Summary Cards -->
+    <section class="summary-grid" aria-label="Ringkasan Keuangan">
+      <article class="summary-card card-balance">
+        <div class="card-head">
+          <span class="card-label">Saldo Bersih</span>
+          <span class="badge badge-neutral" id="balanceScopeBadge">Semua Waktu</span>
+        </div>
+        <div class="card-value" id="totalBalance">Rp 0</div>
+        <p class="card-meta" id="balanceNote">Total uang masuk dikurangi keluar</p>
+      </article>
+
+      <article class="summary-card card-income">
+        <div class="card-head">
+          <span class="card-label">Uang Masuk</span>
+          <span class="pill pill-income">+ Pemasukan</span>
+        </div>
+        <div class="card-value text-income" id="totalIncome">Rp 0</div>
+        <p class="card-meta" id="incomeCount">0 transaksi</p>
+      </article>
+
+      <article class="summary-card card-expense">
+        <div class="card-head">
+          <span class="card-label">Uang Keluar</span>
+          <span class="pill pill-expense">- Pengeluaran</span>
+        </div>
+        <div class="card-value text-expense" id="totalExpense">Rp 0</div>
+        <p class="card-meta" id="expenseCount">0 transaksi</p>
+      </article>
+
+      <article class="summary-card card-budget">
+        <div class="card-head">
+          <span class="card-label">Budget Bulanan</span>
+          <button type="button" id="editBudgetBtn" class="link-btn">Atur</button>
+        </div>
+        <div class="card-value" id="budgetRemaining">Rp 0</div>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill" id="budgetProgress"></div>
+        </div>
+        <p class="card-meta" id="budgetMeta">Target: Rp 1.000.000 / bulan</p>
+        <p class="card-meta safe-daily" id="dailySafeMeta">Jatah aman: -</p>
+      </article>
+    </section>
+
+    <!-- Wallets Strip -->
+    <section class="panel wallets-panel" aria-labelledby="walletsTitle">
+      <div class="wallets-head">
+        <div>
+          <h2 id="walletsTitle">Saldo per Dompet</h2>
+          <span class="muted-text">Akumulasi total dari seluruh transaksi &amp; pindah saldo</span>
+        </div>
+        <button type="button" id="quickTransferBtn" class="btn btn-secondary btn-sm">
+          ⇄ Pindah Saldo
+        </button>
+      </div>
+      <div class="wallets-grid" id="walletsGrid"></div>
+    </section>
+
+    <!-- Main Two-Column Content -->
+    <main class="main-grid">
+      <!-- Left Column: Input Form, Savings Goal, Debt/Receivable, Backup -->
+      <div class="left-col">
+        <section class="panel" aria-labelledby="formTitle">
+          <div class="panel-header">
+            <h2 id="formTitle">Catat Transaksi</h2>
+            <button type="button" id="cancelEditBtn" class="btn btn-ghost btn-sm hidden">Batal Edit</button>
+          </div>
+
+          <form id="transactionForm" novalidate>
+            <input type="hidden" id="editingId" value="" />
+
+            <!-- Type Switch -->
+            <div class="type-switch type-switch-3" role="radiogroup" aria-label="Jenis Transaksi">
+              <label class="type-option">
+                <input type="radio" name="txType" value="expense" checked />
+                <span class="type-pill type-expense">Keluar</span>
+              </label>
+              <label class="type-option">
+                <input type="radio" name="txType" value="income" />
+                <span class="type-pill type-income">Masuk</span>
+              </label>
+              <label class="type-option">
+                <input type="radio" name="txType" value="transfer" />
+                <span class="type-pill type-transfer">Pindah</span>
+              </label>
+            </div>
+
+            <!-- Amount -->
+            <div class="form-group">
+              <label for="txAmount">Nominal (Rp)</label>
+              <div class="input-prefix-wrap">
+                <span class="input-prefix">Rp</span>
+                <input
+                  type="number"
+                  id="txAmount"
+                  min="1"
+                  step="500"
+                  placeholder="15000"
+                  required
+                />
+              </div>
+              <div class="quick-amounts" aria-label="Tambah cepat nominal">
+                <button type="button" class="chip" data-add="5000">+5rb</button>
+                <button type="button" class="chip" data-add="10000">+10rb</button>
+                <button type="button" class="chip" data-add="20000">+20rb</button>
+                <button type="button" class="chip" data-add="50000">+50rb</button>
+                <button type="button" class="chip" data-add="100000">+100rb</button>
+              </div>
+            </div>
+
+            <!-- Category & Method (for Income/Expense) -->
+            <div class="form-row" id="standardFields">
+              <div class="form-group">
+                <label for="txCategory">Kategori</label>
+                <select id="txCategory" required></select>
+              </div>
+              <div class="form-group">
+                <label for="txMethod">Dompet</label>
+                <select id="txMethod">
+                  <option value="Tunai">Tunai</option>
+                  <option value="QRIS / E-Wallet">QRIS / E-Wallet</option>
+                  <option value="Transfer Bank">Transfer Bank</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- From & To Wallets (for Transfer) -->
+            <div class="form-row hidden" id="transferFields">
+              <div class="form-group">
+                <label for="txFromMethod">Dari Dompet</label>
+                <select id="txFromMethod">
+                  <option value="Transfer Bank">Transfer Bank</option>
+                  <option value="QRIS / E-Wallet">QRIS / E-Wallet</option>
+                  <option value="Tunai">Tunai</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="txToMethod">Ke Dompet</label>
+                <select id="txToMethod">
+                  <option value="QRIS / E-Wallet">QRIS / E-Wallet</option>
+                  <option value="Tunai">Tunai</option>
+                  <option value="Transfer Bank">Transfer Bank</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Date & Note -->
+            <div class="form-row">
+              <div class="form-group">
+                <label for="txDate">Tanggal</label>
+                <input type="date" id="txDate" required />
+              </div>
+              <div class="form-group">
+                <label for="txNote">Catatan</label>
+                <input
+                  type="text"
+                  id="txNote"
+                  maxlength="80"
+                  placeholder="cth: Makan siang, bensin"
+                />
+              </div>
+            </div>
+
+            <button type="submit" id="submitBtn" class="btn btn-primary btn-block">
+              Simpan Transaksi
+            </button>
+          </form>
+        </section>
+
+        <!-- Savings Target -->
+        <section class="panel savings-panel" aria-labelledby="savingsTitle">
+          <div class="panel-header">
+            <h2 id="savingsTitle">Target Tabungan</h2>
+            <button type="button" id="editGoalBtn" class="link-btn">Ubah Target</button>
+          </div>
+          <div class="goal-info">
+            <div>
+              <div class="goal-name" id="goalName">Dana Darurat / Kebutuhan</div>
+              <div class="goal-numbers">
+                <strong id="goalSaved">Rp 0</strong>
+                <span>dari <span id="goalTarget">Rp 500.000</span></span>
+              </div>
+            </div>
+            <span class="goal-percent" id="goalPercent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill progress-goal" id="goalProgress"></div>
+          </div>
+          <div class="goal-actions">
+            <button type="button" class="chip" data-save="10000">+10rb</button>
+            <button type="button" class="chip" data-save="25000">+25rb</button>
+            <button type="button" class="chip" data-save="50000">+50rb</button>
+            <button type="button" id="customSaveBtn" class="chip chip-outline">Custom</button>
+          </div>
+        </section>
+
+        <!-- Debts & Receivables -->
+        <section class="panel debt-panel" aria-labelledby="debtTitle">
+          <div class="panel-header">
+            <div>
+              <h2 id="debtTitle">Hutang &amp; Piutang</h2>
+              <p class="muted-text" id="debtSummary">Belum ada catatan</p>
+            </div>
+            <button type="button" id="addDebtBtn" class="btn btn-secondary btn-sm">+ Catat</button>
+          </div>
+          <div id="debtList" class="debt-list"></div>
+        </section>
+
+        <!-- Data & Backup Tools -->
+        <section class="panel tools-panel" aria-labelledby="toolsTitle">
+          <div class="panel-header">
+            <h2 id="toolsTitle">Backup &amp; Data</h2>
+          </div>
+          <div class="tools-grid">
+            <button type="button" id="exportCsvBtn" class="btn btn-secondary btn-sm">Export CSV</button>
+            <button type="button" id="exportJsonBtn" class="btn btn-secondary btn-sm">Backup JSON</button>
+            <label class="btn btn-secondary btn-sm file-btn">
+              Restore JSON
+              <input type="file" id="importJsonInput" accept="application/json" hidden />
+            </label>
+            <button type="button" id="seedDemoBtn" class="btn btn-ghost btn-sm">Isi Contoh Data</button>
+          </div>
+          <button type="button" id="clearAllBtn" class="btn btn-danger-ghost btn-sm btn-block mt-sm">
+            Hapus Semua Data
+          </button>
+        </section>
+      </div>
+
+      <!-- Right Column: Charts & Transaction History -->
+      <div class="right-col">
+        <!-- Charts Grid -->
+        <section class="charts-grid" aria-label="Visualisasi Keuangan">
+          <div class="panel chart-panel">
+            <div class="panel-header">
+              <h2>Arus Kas 7 Hari Terakhir</h2>
+              <div class="chart-legend">
+                <span class="legend-item"><i class="dot dot-income"></i>Masuk</span>
+                <span class="legend-item"><i class="dot dot-expense"></i>Keluar</span>
+              </div>
+            </div>
+            <div id="cashflowChart" class="chart-box"></div>
+          </div>
+
+          <div class="panel chart-panel">
+            <div class="panel-header">
+              <h2>Pengeluaran per Kategori</h2>
+              <span class="muted-text" id="donutScopeLabel">Bulan ini</span>
+            </div>
+            <div id="categoryChart" class="donut-layout"></div>
+          </div>
+        </section>
+
+        <!-- Transaction List -->
+        <section class="panel" aria-labelledby="historyTitle">
+          <div class="panel-header history-header">
+            <div>
+              <h2 id="historyTitle">Riwayat Transaksi</h2>
+              <p class="muted-text" id="historySummary">Menampilkan 0 transaksi</p>
+            </div>
+          </div>
+
+          <!-- Filter Bar -->
+          <div class="filter-bar">
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="Cari catatan atau kategori..."
+              aria-label="Cari transaksi"
+            />
+            <select id="typeFilter" aria-label="Filter jenis transaksi">
+              <option value="all">Semua Jenis</option>
+              <option value="income">Uang Masuk</option>
+              <option value="expense">Uang Keluar</option>
+              <option value="transfer">Pindah Saldo</option>
+            </select>
+            <select id="categoryFilter" aria-label="Filter kategori">
+              <option value="all">Semua Kategori</option>
+            </select>
+          </div>
+
+          <!-- List Container -->
+          <div id="transactionList" class="tx-list" aria-live="polite"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Simple Modal -->
+  <dialog id="appModal" class="modal">
+    <form method="dialog" id="modalForm" class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Pengaturan</h3>
+        <button type="button" id="modalCloseBtn" class="btn btn-icon" aria-label="Tutup">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div class="modal-foot">
+        <button type="button" id="modalCancelBtn" class="btn btn-ghost">Batal</button>
+        <button type="submit" id="modalSaveBtn" class="btn btn-primary">Simpan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
