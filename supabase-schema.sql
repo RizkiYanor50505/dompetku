@@ -87,3 +87,40 @@ begin
   alter publication supabase_realtime add table public.debts;
 exception when duplicate_object then null;
 end $$;
+
+-- Tabel penghubung Bot Telegram per akun
+create table if not exists public.telegram_links (
+  telegram_chat_id bigint primary key,
+  user_id uuid not null unique references auth.users(id) on delete cascade,
+  telegram_username text,
+  linked_at timestamptz not null default now()
+);
+
+create table if not exists public.telegram_link_codes (
+  code text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  expires_at timestamptz not null
+);
+
+create index if not exists telegram_link_codes_user_idx
+  on public.telegram_link_codes (user_id);
+
+alter table public.telegram_links enable row level security;
+alter table public.telegram_link_codes enable row level security;
+
+grant select, insert, delete on table public.telegram_links to authenticated, service_role;
+grant select, insert, delete on table public.telegram_link_codes to authenticated, service_role;
+
+drop policy if exists "telegram_links_own" on public.telegram_links;
+create policy "telegram_links_own" on public.telegram_links
+  for all
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "telegram_link_codes_own" on public.telegram_link_codes;
+create policy "telegram_link_codes_own" on public.telegram_link_codes
+  for all
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);

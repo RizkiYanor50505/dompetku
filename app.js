@@ -134,6 +134,7 @@
 
     cloudDot: document.getElementById("cloudDot"),
     cloudStatusText: document.getElementById("cloudStatusText"),
+    cloudTelegramBtn: document.getElementById("cloudTelegramBtn"),
     cloudSyncBtn: document.getElementById("cloudSyncBtn"),
     cloudMigrateBtn: document.getElementById("cloudMigrateBtn"),
     cloudAuthBtn: document.getElementById("cloudAuthBtn"),
@@ -909,17 +910,20 @@
         ? "Cloud Live • Tersinkron"
         : "Cloud Aktif • Tersinkron";
       el.cloudAuthBtn.textContent = "Keluar Cloud";
+      el.cloudTelegramBtn.classList.remove("hidden");
       el.cloudSyncBtn.classList.remove("hidden");
       el.cloudMigrateBtn.classList.toggle("hidden", !hasPendingLocalMigration);
     } else if (cfg.url && cfg.anonKey) {
       el.cloudDot.classList.add("ready");
       el.cloudStatusText.textContent = "Cloud siap — silakan masuk untuk sinkronisasi";
       el.cloudAuthBtn.textContent = "Masuk Cloud";
+      el.cloudTelegramBtn.classList.add("hidden");
       el.cloudSyncBtn.classList.add("hidden");
       el.cloudMigrateBtn.classList.add("hidden");
     } else {
       el.cloudStatusText.textContent = "Mode Lokal (tersimpan di browser)";
       el.cloudAuthBtn.textContent = "Masuk Cloud";
+      el.cloudTelegramBtn.classList.add("hidden");
       el.cloudSyncBtn.classList.add("hidden");
       el.cloudMigrateBtn.classList.add("hidden");
     }
@@ -1825,6 +1829,7 @@
     });
 
     // Cloud Sync Controls
+    el.cloudTelegramBtn.addEventListener("click", openTelegramModal);
     el.cloudConfigBtn.addEventListener("click", openSupabaseConfigModal);
     el.cloudSyncBtn.addEventListener("click", () => loadFromCloud(false));
     el.cloudMigrateBtn.addEventListener("click", sbUploadLocalData);
@@ -2002,6 +2007,119 @@
         walletGroup.classList.toggle("hidden", modeSelect.value === "only");
       });
     }
+  }
+
+  async function openTelegramModal() {
+    if (!sbClient || !sbUser) {
+      showToast("Silakan masuk ke Cloud terlebih dahulu.");
+      return;
+    }
+
+    openModal(
+      "Bot Telegram DompetKu",
+      `<p class="muted-text">Memeriksa status koneksi Telegram...</p>`,
+      () => true,
+      "Tutup"
+    );
+
+    const { data: linkRow, error } = await sbClient
+      .from("telegram_links")
+      .select("telegram_chat_id, telegram_username, linked_at")
+      .eq("user_id", sbUser.id)
+      .maybeSingle();
+
+    if (error) {
+      setModalFeedback(`Gagal cek status: ${error.message}`);
+      return;
+    }
+
+    const examplesHtml = `
+      <div class="tg-examples">
+        <strong>Contoh chat ke Bot Telegram:</strong><br/>
+        • <code>keluar qris 15k ayam geprek</code><br/>
+        • <code>makan siang 18rb</code> <em>(otomatis Tunai)</em><br/>
+        • <code>masuk bank 500rb gaji pkl</code><br/>
+        • <code>pindah bank ke qris 100k topup</code><br/>
+        • <code>/saldo</code> &nbsp;•&nbsp; <code>/batal</code>
+      </div>
+    `;
+
+    if (linkRow) {
+      const handle = linkRow.telegram_username
+        ? `@${escapeHtml(linkRow.telegram_username)}`
+        : `Chat ID ${escapeHtml(linkRow.telegram_chat_id)}`;
+      el.modalBody.innerHTML = `
+        <p class="muted-text">
+          Status: <strong style="color:var(--income)">Terhubung</strong> ke <strong>${handle}</strong>.
+        </p>
+        ${examplesHtml}
+        <button type="button" id="tgUnlinkBtn" class="btn btn-danger-ghost btn-sm btn-block mt-sm">
+          Putuskan Koneksi Telegram
+        </button>
+      `;
+      document.getElementById("tgUnlinkBtn")?.addEventListener("click", async () => {
+        const { error: delErr } = await sbClient
+          .from("telegram_links")
+          .delete()
+          .eq("user_id", sbUser.id);
+        if (delErr) {
+          setModalFeedback(delErr.message);
+          return;
+        }
+        showToast("Koneksi Telegram diputus.");
+        closeModal();
+      });
+      return;
+    }
+
+    const renderCodeUI = (code) => {
+      const cmd = `/link ${code}`;
+      el.modalBody.innerHTML = `
+        <p class="muted-text">
+          Kirim perintah ini ke Bot Telegram kamu (berlaku 10 menit):
+        </p>
+        <div class="tg-code-box">
+          <span>${escapeHtml(cmd)}</span>
+          <button type="button" id="tgCopyCmdBtn" class="btn btn-secondary btn-sm">Salin</button>
+        </div>
+        <button type="button" id="tgNewCodeBtn" class="btn btn-ghost btn-sm btn-block">
+          Buat Kode Baru
+        </button>
+        ${examplesHtml}
+      `;
+      document.getElementById("tgCopyCmdBtn")?.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(cmd);
+          showToast("Perintah /link disalin!");
+        } catch {
+          showToast(`Salin manual: ${cmd}`);
+        }
+      });
+      document.getElementById("tgNewCodeBtn")?.addEventListener("click", generateAndShowCode);
+    };
+
+    const generateAndShowCode = async () => {
+      setModalFeedback("");
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = "";
+      for (let i = 0; i < 6; i += 1) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      await sbClient.from("telegram_link_codes").delete().eq("user_id", sbUser.id);
+      const { error: insErr } = await sbClient.from("telegram_link_codes").insert({
+        code,
+        user_id: sbUser.id,
+        expires_at: expiresAt,
+      });
+      if (insErr) {
+        setModalFeedback(`Gagal membuat kode: ${insErr.message}`);
+        return;
+      }
+      renderCodeUI(code);
+    };
+
+    await generateAndShowCode();
   }
 
   function openSupabaseConfigModal() {

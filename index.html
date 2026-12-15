@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="style.css?v=11" />
+  <link rel="stylesheet" href="style.css?v=12" />
 </head>
 <body>
   <div class="app-shell">
@@ -50,6 +50,7 @@
         <span id="cloudStatusText">Mode Lokal (tersimpan di browser)</span>
       </div>
       <div class="cloud-actions">
+        <button type="button" id="cloudTelegramBtn" class="btn btn-secondary btn-sm hidden">✈ Telegram</button>
         <button type="button" id="cloudSyncBtn" class="btn btn-ghost btn-sm hidden">↻ Sinkron</button>
         <button type="button" id="cloudMigrateBtn" class="btn btn-secondary btn-sm hidden">↑ Upload Data Lokal</button>
         <button type="button" id="cloudAuthBtn" class="btn btn-secondary btn-sm">Masuk Cloud</button>
@@ -363,7 +364,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="supabase-config.js?v=11"></script>
-  <script src="app.js?v=11"></script>
+  <script src="supabase-config.js?v=12"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
