@@ -906,8 +906,8 @@
     if (sbUser) {
       el.cloudDot.classList.add("online");
       el.cloudStatusText.textContent = realtimeConnected
-        ? `Cloud Live: ${sbUser.email}`
-        : `Cloud aktif: ${sbUser.email}`;
+        ? "Cloud Live • Tersinkron"
+        : "Cloud Aktif • Tersinkron";
       el.cloudAuthBtn.textContent = "Keluar Cloud";
       el.cloudSyncBtn.classList.remove("hidden");
       el.cloudMigrateBtn.classList.toggle("hidden", !hasPendingLocalMigration);
