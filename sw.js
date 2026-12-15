@@ -1,17 +1,23 @@
-const CACHE_NAME = "dompetku-v10";
+const CACHE_NAME = "dompetku-v11";
 const ASSETS = [
   "./",
   "./index.html",
-  "./style.css",
-  "./supabase-config.js",
-  "./app.js",
+  "./style.css?v=11",
+  "./supabase-config.js?v=11",
+  "./app.js?v=11",
   "./manifest.json",
   "./icon.svg"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        ASSETS.map((asset) =>
+          cache.add(new Request(asset, { cache: "no-cache" }))
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -32,9 +38,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first: ambil versi terbaru saat online, fallback ke cache saat offline
+  // Network-first + no-cache validation agar tidak tertahan Cache-Control: max-age=600 GitHub Pages
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then((res) => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();
